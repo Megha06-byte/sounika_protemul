@@ -29,6 +29,8 @@ module processor (
     output wire        timing_error
 );
 
+
+
     // A program clear is also a synchronous architectural reset: it restarts
     // fetch at address zero and clears all in-flight state/peripheral state.
     wire core_reset = reset || prog_clear;
