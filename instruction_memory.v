@@ -1,3 +1,4 @@
+
 module instruction_memory (
     input  wire        clk,
     input  wire        reset,
@@ -12,26 +13,25 @@ module instruction_memory (
     input  wire [7:0]  prog_addr,
     input  wire [15:0] prog_data,
 
-    // Invalidate the previous program before reloading
+    // Explicitly invalidate the previous program
     input  wire        prog_clear
 );
 
-    // 256 words, 16 bits each.
+    // 256 words x 16 bits
     reg [15:0] mem [0:255];
 
-    // Tracks which instruction addresses have been loaded.
+    // Tracks which instruction addresses have been programmed
     reg [255:0] valid_bits;
 
-    // ISA NOP encoding:
-    // opcode = 5'b10010, remaining bits = 0.
+    // ISA NOP encoding: opcode = 5'b10010
     localparam [15:0] NOP_INSTR = {5'b10010, 11'b0};
 
-    // Program loading and validity tracking.
+    // ------------------------------------------------------------
+    // Program loading and validity tracking
+    // ------------------------------------------------------------
+
     always @(posedge clk) begin
-        if (reset) begin
-            valid_bits <= 256'b0;
-        end
-        else if (prog_clear) begin
+        if (prog_clear) begin
             valid_bits <= 256'b0;
         end
         else if (prog_we) begin
@@ -40,7 +40,10 @@ module instruction_memory (
         end
     end
 
-    // Combinational instruction read.
+    // ------------------------------------------------------------
+    // Combinational instruction fetch
+    // ------------------------------------------------------------
+
     assign instruction_valid = valid_bits[read_addr];
 
     assign instruction =

@@ -50,7 +50,8 @@ module control_unit (
             halted <= 1'b1;
     end
 
-    // Multi-cycle EX operation holds upstream stages.
+    // Multi-cycle EX operations (including WAVE_COMMIT)
+    // hold upstream stages while the current EX instruction waits.
     assign pc_stall =
         halted || ex_busy || hazard_pc_stall;
 
@@ -60,7 +61,7 @@ module control_unit (
     assign id_ex_stall =
         ex_busy || hazard_id_ex_stall;
 
-    // EX/WB must accept a completed result.
+    // EX/WB accepts a completed result.
     assign ex_wb_stall = 1'b0;
 
     // Flushes from hazards and branches.

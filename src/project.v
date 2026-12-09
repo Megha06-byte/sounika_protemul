@@ -3,25 +3,143 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+
 `default_nettype none
 
-module tt_um_example (
-    input  wire [7:0] ui_in,    // Dedicated inputs
-    output wire [7:0] uo_out,   // Dedicated outputs
-    input  wire [7:0] uio_in,   // IOs: Input path
-    output wire [7:0] uio_out,  // IOs: Output path
-    output wire [7:0] uio_oe,   // IOs: Enable path (active high: 0=input, 1=output)
-    input  wire       ena,      // always 1 when the design is powered, so you can ignore it
-    input  wire       clk,      // clock
-    input  wire       rst_n     // reset_n - low to reset
+module tt_um_protocol_emulator (
+    input  wire [7:0] ui_in,
+    output wire [7:0] uo_out,
+
+    input  wire [7:0] uio_in,
+    output wire [7:0] uio_out,
+    output wire [7:0] uio_oe,
+
+    input  wire ena,
+    input  wire clk,
+    input  wire rst_n
 );
 
-  // All output pins must be assigned. If not used, assign to 0.
-  assign uo_out  = ui_in + uio_in;  // Example: ou_out is the sum of ui_in and uio_in
-  assign uio_out = 0;
-  assign uio_oe  = 0;
+    // ============================================================
+    // SPI PROGRAMMER <-> PROCESSOR CONNECTIONS
+    // ============================================================
 
-  // List all unused inputs to prevent warnings
-  wire _unused = &{ena, clk, rst_n, 1'b0};
+    wire        prog_we;
+    wire [7:0]  prog_addr;
+    wire [15:0] prog_data;
+    wire        prog_clear;
+
+    wire        cpu_reset;
+    wire        spi_miso;
+
+    // ============================================================
+    // PROCESSOR GPIO SIGNALS
+    // ============================================================
+
+    wire [7:0] pin_in;
+    wire [7:0] pin_out;
+    wire [7:0] pin_oe;
+
+    wire [7:0] pin_drive;
+    wire [7:0] pin_drive_enable;
+
+    // ============================================================
+    // PROCESSOR STATUS SIGNALS
+    // ============================================================
+
+    wire halted;
+    wire faulted;
+
+    wire timing_busy;
+    wire timing_timeout;
+    wire timing_error;
+
+    // ============================================================
+    // EXTERNAL PIN MAPPING
+    //
+    // ui_in[0] = SPI SCK
+    // ui_in[1] = SPI CS_N
+    // ui_in[2] = SPI MOSI
+    //
+    // uo_out[0] = SPI MISO
+    //
+    // uio[7:0] = Processor GPIO
+    // ============================================================
+
+    assign pin_in = uio_in;
+
+    // ============================================================
+    // SPI PROGRAMMER
+    // ============================================================
+
+    spi_programmer u_spi_programmer (
+        .clk        (clk),
+        .reset      (~rst_n),
+
+        .spi_cs_n   (ui_in[1]),
+        .spi_sck    (ui_in[0]),
+        .spi_mosi   (ui_in[2]),
+        .spi_miso   (spi_miso),
+
+        .prog_we    (prog_we),
+        .prog_addr  (prog_addr),
+        .prog_data  (prog_data),
+        .prog_clear (prog_clear),
+
+        .cpu_reset  (cpu_reset)
+    );
+
+    // ============================================================
+    // PROCESSOR
+    // ============================================================
+
+    processor u_processor (
+        .clk                (clk),
+        .reset              (~rst_n | cpu_reset),
+
+        .prog_we            (prog_we),
+        .prog_addr          (prog_addr),
+        .prog_data          (prog_data),
+        .prog_clear         (prog_clear),
+
+        .pin_in             (pin_in),
+
+        // Push-pull GPIO configuration for this initial wrapper.
+        .pin_open_drain     (8'b0),
+
+        .pin_out            (pin_out),
+        .pin_oe             (pin_oe),
+
+        .pin_drive          (pin_drive),
+        .pin_drive_enable   (pin_drive_enable),
+
+        .halted             (halted),
+        .faulted            (faulted),
+
+        .timing_busy        (timing_busy),
+        .timing_timeout     (timing_timeout),
+        .timing_error       (timing_error)
+    );
+
+    // ============================================================
+    // TINY TAPEOUT OUTPUT MAPPING
+    // ============================================================
+
+    assign uo_out[0] = spi_miso;
+    assign uo_out[1] = halted;
+    assign uo_out[2] = faulted;
+    assign uo_out[3] = timing_busy;
+    assign uo_out[4] = timing_timeout;
+    assign uo_out[5] = timing_error;
+    assign uo_out[6] = cpu_reset;
+    assign uo_out[7] = 1'b0;
+
+    // Bidirectional GPIO pads.
+    assign uio_out = pin_drive;
+    assign uio_oe  = pin_drive_enable;
+
+    // ena is unused in this initial implementation.
+    wire unused = &{ena, pin_out, pin_oe, 1'b0};
 
 endmodule
+
+`default_nettype wire

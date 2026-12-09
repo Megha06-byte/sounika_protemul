@@ -18,6 +18,10 @@ module execution_stage (
     input wire [2:0]  pin_index,
     input wire [1:0]  wait_cond,
 
+    // Waveform instruction controls
+    input wire        wave_write,
+    input wire        wave_commit,
+
     input wire [15:0] operand_a,
     input wire [15:0] operand_b,
     input wire [7:0]  imm8,
@@ -44,6 +48,10 @@ module execution_stage (
     output wire timing_timeout,
     output wire timing_error,
 
+    // Waveform status
+    output wire wave_busy,
+    output wire wave_done,
+
     // Pin outputs
     output wire [7:0] pin_out,
     output wire [7:0] pin_oe,
@@ -56,6 +64,7 @@ module execution_stage (
     localparam UNIT_PIN    = 3'b010;
     localparam UNIT_TIMING = 3'b011;
     localparam UNIT_BRANCH = 3'b100;
+    localparam UNIT_WAVE   = 3'b101;
 
     localparam TIM_NOP = 2'b00;
 
@@ -70,6 +79,29 @@ module execution_stage (
     wire branch_taken_internal;
 
     reg timing_started;
+
+    // Waveform subsystem signals.
+    wire wave_wr_valid;
+    wire wave_wr_ready;
+    wire wave_commit_ready;
+    wire wave_gpio_write;
+    wire [7:0] wave_gpio_mask;
+    wire [7:0] wave_gpio_value;
+    wire wave_gpio_owned;
+    wire [4:0] wave_fifo_level;
+
+    // WAVE_COMMIT is a submission handshake, not a wait-for-playback
+    // operation. Once the subsystem accepts the non-empty FILLING buffer,
+    // that buffer becomes READY and the instruction may retire. Playback
+    // continues independently while subsequent instructions can fill the
+    // other buffer.
+    wire wave_commit_valid;
+
+    assign wave_commit_valid =
+        ex_valid &&
+        (unit_sel == UNIT_WAVE) &&
+        wave_commit &&
+        ex_allow_advance;
 
     // ==========================================
     // ALU
@@ -103,6 +135,44 @@ module execution_stage (
         ex_allow_advance;
 
     // ==========================================
+    // WAVEFORM FIFO + PLAYER
+    // ==========================================
+
+    // FIFO entry: {duration[15:0], value[7:0], mask[7:0]}.
+    // WAVE_WRITE uses operand_a[7:0] as value and operand_b as duration.
+    assign wave_wr_valid =
+        ex_valid &&
+        (unit_sel == UNIT_WAVE) &&
+        wave_write &&
+        ex_allow_advance;
+
+    waveform_subsystem #(
+        .FIFO_DEPTH       (16),
+        .FIFO_PTR_WIDTH   (4),
+        .FIFO_COUNT_WIDTH (5)
+    ) WAVE_SUBSYSTEM (
+        .clk               (clk),
+        .reset             (reset),
+
+        .wave_wr_valid     (wave_wr_valid),
+        .wave_wr_ready     (wave_wr_ready),
+        .wave_wr_data      ({operand_b, operand_a[7:0], 8'hFF}),
+
+        .wave_commit       (wave_commit_valid),
+        .wave_commit_ready (wave_commit_ready),
+
+        .wave_busy         (wave_busy),
+        .wave_done         (wave_done),
+        .wave_level        (wave_fifo_level),
+
+        .wave_gpio_write   (wave_gpio_write),
+        .wave_gpio_mask    (wave_gpio_mask),
+        .wave_gpio_value   (wave_gpio_value),
+
+        .wave_gpio_owned   (wave_gpio_owned)
+    );
+
+    // ==========================================
     // PIN CONTROLLER
     // ==========================================
 
@@ -120,6 +190,11 @@ module execution_stage (
         .pin_op           (active_pin_op),
         .pin_mask         (pin_mask),
         .write_data       (operand_a[7:0]),
+
+        .wave_gpio_write  (wave_gpio_write),
+        .wave_gpio_mask   (wave_gpio_mask),
+        .wave_gpio_value  (wave_gpio_value),
+
         .pin_open_drain   (pin_open_drain),
 
         .pin_sampled      (pin_sampled),
@@ -144,9 +219,6 @@ module execution_stage (
         !timing_started &&
         !timing_busy;
 
-    // Include the request-acceptance cycle in the EX hold. Without this
-    // term, ID/EX can advance on the same edge that the timer accepts START,
-    // allowing the following instruction to execute while DELAY/WAIT is active.
     assign timing_active = timing_busy || timing_start;
 
     timing_engine TIMER (
@@ -184,10 +256,20 @@ module execution_stage (
     // COMPLETION CONTROL
     // ==========================================
 
+    // WAVE_WRITE completes when its entry is accepted by the selected FIFO.
+    // WAVE_COMMIT completes when the subsystem accepts the buffer for playback;
+    // it does not wait for wave_done. This lets EX proceed to generate the
+    // next waveform while the player transmits the previous one.
     assign ex_complete =
-        (unit_sel != UNIT_TIMING) ||
-        (timing_op == TIM_NOP) ||
-        timing_done;
+        (unit_sel == UNIT_TIMING) ?
+            ((timing_op == TIM_NOP) || timing_done) :
+
+        (unit_sel == UNIT_WAVE) ?
+            (wave_write ? wave_wr_ready :
+             wave_commit ? wave_commit_ready :
+             1'b1) :
+
+        1'b1;
 
     assign ex_result_valid =
         ex_valid &&
@@ -201,4 +283,5 @@ module execution_stage (
     assign ex_result_data =
         (unit_sel == UNIT_ALU) ? alu_result :
         16'd0;
+
 endmodule

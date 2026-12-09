@@ -208,7 +208,10 @@ module tb_processor;
     $display("PASS: software UART loop emits 0x55 LSB-first and stop bit");
     $finish;
   end
-
+  initial begin
+      $dumpfile("uart_tx.vcd");
+      $dumpvars(0, tb_processor);
+  end
   initial begin
     #200000;
     $fatal(1, "Testbench watchdog timeout");

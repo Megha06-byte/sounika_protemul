@@ -29,10 +29,6 @@ module processor (
     output wire        timing_error
 );
 
-    // A program clear is also a synchronous architectural reset: it restarts
-    // fetch at address zero and clears all in-flight state/peripheral state.
-    wire core_reset = reset || prog_clear;
-
     // ------------------------------ IF ------------------------------
     wire [7:0]  fetch_pc;
     wire [15:0] fetch_instruction;
@@ -44,7 +40,7 @@ module processor (
     wire [7:0]  alu_branch_target;
 
     fetch_stage u_fetch (
-        .clk(clk), .reset(core_reset), .stall(pc_stall),
+        .clk(clk), .reset(reset), .stall(pc_stall),
         .branch_taken(branch_taken), .branch_target(branch_target),
         .prog_we(prog_we), .prog_addr(prog_addr),
         .prog_data(prog_data), .prog_clear(prog_clear),
@@ -59,7 +55,7 @@ module processor (
     wire        if_id_stall, if_id_flush;
 
     if_id_reg u_if_id (
-        .clk(clk), .reset(core_reset), .stall(if_id_stall), .flush(if_id_flush),
+        .clk(clk), .reset(reset), .stall(if_id_stall), .flush(if_id_flush),
         .if_pc(fetch_pc), .if_instruction(fetch_instruction),
         .if_valid(fetch_valid), .id_pc(id_pc),
         .id_instruction(id_instruction), .id_valid(id_valid)
@@ -98,7 +94,7 @@ module processor (
     wire rf_we;
 
     reg_file u_regfile (
-        .clk(clk), .reset(core_reset), .rs1(dec_rs1), .rs2(dec_rs2),
+        .clk(clk), .reset(reset), .rs1(dec_rs1), .rs2(dec_rs2),
         .read_data1(rf_data1), .read_data2(rf_data2),
         .rd(wb_rd), .write_data(wb_data), .reg_write(rf_we)
     );
@@ -115,6 +111,8 @@ module processor (
     wire [7:0] ex_pc;
     wire [15:0] ex_instruction;
     wire [4:0] ex_opcode;
+    wire ex_wave_write  = ex_valid && (ex_opcode == `OP_WAVE_WRITE);
+    wire ex_wave_commit = ex_valid && (ex_opcode == `OP_WAVE_COMMIT);
     wire [2:0] ex_rd, ex_rs1, ex_rs2;
     wire [15:0] ex_operand_a, ex_operand_b;
     wire [7:0] ex_imm8;
@@ -145,7 +143,7 @@ module processor (
                            alu_branch_target;
 
     id_ex_reg u_id_ex (
-        .clk(clk), .reset(core_reset), .stall(id_ex_stall), .flush(id_ex_flush),
+        .clk(clk), .reset(reset), .stall(id_ex_stall), .flush(id_ex_flush),
         .dec_valid(id_valid && dec_valid && !dec_illegal),
         .dec_pc(id_pc), .dec_instruction(id_instruction),
         .dec_opcode(dec_opcode), .dec_rd(dec_rd), .dec_rs1(dec_rs1),
@@ -172,15 +170,12 @@ module processor (
         .ex_wb_from_pin(ex_wb_from_pin), .ex_halt(ex_halt)
     );
 
-    wire [2:0] wb_rd_unused;
-    wire [15:0] wb_exec_data, wb_pin_data;
-    wire wb_stage_valid, wb_stage_reg_write, wb_stage_from_pin;
-    wire wb_stage_halt;
-
     // ------------------------------ EX ------------------------------
     wire ex_complete, ex_result_valid;
     wire [15:0] ex_result_data, ex_pin_read_data;
     wire timing_active;
+    wire wave_busy, wave_done;
+    wire ex_busy = ex_valid && !ex_complete;
     wire [7:0] pin_out_internal, pin_oe_internal;
 
     wire [15:0] ex_forwarded_a =
@@ -200,12 +195,13 @@ module processor (
         ? {ex_imm8, 8'd0} : ex_forwarded_b;
 
     execution_stage u_execute (
-        .clk(clk), .reset(core_reset), .ex_valid(ex_valid),
+        .clk(clk), .reset(reset), .ex_valid(ex_valid),
         .unit_sel(ex_unit_sel), .alu_op(ex_alu_op),
         .branch_op(ex_branch_op), .branch_uses_reg(ex_branch_uses_reg),
         .pin_op(ex_pin_op), .pin_mask(ex_pin_mask),
         .pin_open_drain(pin_open_drain), .timing_op(ex_timing_op),
         .pin_index(ex_pin_index), .wait_cond(ex_wait_cond),
+        .wave_write(ex_wave_write), .wave_commit(ex_wave_commit),
         .operand_a(ex_exec_operand_a), .operand_b(ex_exec_operand_b),
         .imm8(ex_imm8), .pin_in(pin_in), .ex_allow_advance(1'b1),
         .ex_complete(ex_complete), .ex_result_valid(ex_result_valid),
@@ -213,7 +209,9 @@ module processor (
         .branch_taken(alu_branch_taken), .branch_target(alu_branch_target),
         .timing_busy(timing_busy), .timing_active(timing_active),
         .timing_timeout(timing_timeout),
-        .timing_error(timing_error), .pin_out(pin_out_internal),
+        .timing_error(timing_error),
+        .wave_busy(wave_busy), .wave_done(wave_done),
+        .pin_out(pin_out_internal),
         .pin_oe(pin_oe_internal), .pin_drive(pin_drive),
         .pin_drive_enable(pin_drive_enable)
     );
@@ -222,8 +220,13 @@ module processor (
     assign pin_oe  = pin_oe_internal;
 
     // ---------------------------- EX/WB -----------------------------
+    wire [2:0] wb_rd_unused;
+    wire [15:0] wb_exec_data, wb_pin_data;
+    wire wb_stage_valid, wb_stage_reg_write, wb_stage_from_pin;
+    wire wb_stage_halt;
+
     ex_wb_reg u_ex_wb (
-        .clk(clk), .reset(core_reset), .stall(1'b0), .flush(1'b0),
+        .clk(clk), .reset(reset), .stall(1'b0), .flush(1'b0),
         .ex_result_valid(ex_result_valid), .ex_result_rd(ex_rd),
         .ex_result_reg_write(ex_reg_write),
         .ex_result_wb_from_pin(ex_wb_from_pin),
@@ -262,7 +265,7 @@ module processor (
         .id_rs1(dec_rs1), .id_rs2(dec_rs2),
         .id_uses_rs1(dec_uses_rs1), .id_uses_rs2(dec_uses_rs2),
         .ex_valid(ex_valid), .ex_rd(ex_rd), .ex_reg_write(ex_reg_write),
-        .ex_busy(timing_active), .wb_valid(wb_stage_valid),
+        .ex_busy(ex_busy), .wb_valid(wb_stage_valid),
         .wb_rd(wb_rd_unused), .wb_reg_write(wb_stage_reg_write),
         .branch_taken(branch_taken), .ex_rs1(ex_rs1), .ex_rs2(ex_rs2),
         .pc_stall(h_pc_stall), .if_id_stall(h_if_stall),
@@ -275,9 +278,9 @@ module processor (
     wire c_pc_stall, c_if_stall, c_idex_stall, c_exwb_stall;
     wire c_if_flush, c_idex_flush, c_exwb_flush, fetch_enable;
     control_unit u_control (
-        .clk(clk), .reset(core_reset), .id_valid(id_valid),
+        .clk(clk), .reset(reset), .id_valid(id_valid),
         .ex_valid(ex_valid), .wb_valid(wb_stage_valid),
-        .ex_busy(timing_active), .ex_complete(ex_complete),
+        .ex_busy(ex_busy), .ex_complete(ex_complete),
         .branch_taken(branch_taken), .id_halt(dec_halt && id_valid),
         .wb_halt(wb_stage_halt), .hazard_pc_stall(h_pc_stall),
         .hazard_if_id_stall(h_if_stall), .hazard_id_ex_stall(h_idex_stall),
@@ -294,7 +297,7 @@ module processor (
     // The stack is deliberately independent of the data register file.
     integer stack_i;
     always @(posedge clk) begin
-        if (core_reset) begin
+        if (reset) begin
             return_stack_count <= 4'd0;
             for (stack_i = 0; stack_i < 8; stack_i = stack_i + 1)
                 return_stack[stack_i] <= 8'd0;
@@ -311,7 +314,7 @@ module processor (
     // HALT is killed forward when it is in EX, so no younger instruction
     // can execute. Illegal opcodes and return-stack faults stop the machine.
     always @(posedge clk) begin
-        if (core_reset)
+        if (reset)
             faulted <= 1'b0;
         else if ((id_valid && dec_illegal) || stack_fault)
             faulted <= 1'b1;
