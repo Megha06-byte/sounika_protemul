@@ -1,4 +1,3 @@
-
 `ifndef DEFINES_VH
 `define DEFINES_VH
 
@@ -52,6 +51,13 @@
 `define OP_LDIH         5'b10100 // Load immediate into high byte, preserve low byte
 `define OP_CALL         5'b10101 // Call absolute 8-bit instruction address
 
+// Waveform buffer operations
+// WAVE_WRITE format: opcode | 000 | RS1 | RS2 | 00
+// RS1 contains output value; RS2 contains duration.
+// WAVE_COMMIT format: opcode | 00000000000
+`define OP_WAVE_WRITE   5'b10110
+`define OP_WAVE_COMMIT  5'b10111
+
 // ============================================================
 // ALU OPERATION ENCODINGS
 // ============================================================
@@ -76,6 +82,7 @@
 `define UNIT_PIN        3'b010
 `define UNIT_TIMING     3'b011
 `define UNIT_BRANCH     3'b100
+`define UNIT_WAVE       3'b101
 
 // ============================================================
 // PIN OPERATIONS

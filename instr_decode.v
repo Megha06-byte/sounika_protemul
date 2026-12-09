@@ -1,4 +1,3 @@
-
 `include "defines.vh"
 
 module instr_decode (
@@ -40,6 +39,10 @@ module instr_decode (
     output reg  [1:0]  branch_op,
     output reg         branch_uses_reg,
 
+    // Waveform controls
+    output reg         wave_write,
+    output reg         wave_commit,
+
     // Writeback source
     output reg         wb_from_pin
 );
@@ -77,6 +80,9 @@ module instr_decode (
 
         branch_op       = `BR_NOP;
         branch_uses_reg = 1'b0;
+
+        wave_write      = 1'b0;
+        wave_commit     = 1'b0;
 
         wb_from_pin     = 1'b0;
 
@@ -284,14 +290,11 @@ module instr_decode (
             end
 
             `OP_CALL: begin
-                // CALL target: target is an absolute 8-bit instruction address.
-                // The processor pushes (CALL PC + 1) onto its hardware return stack.
                 imm8 = instr[7:0];
             end
 
             `OP_RET: begin
-                // RET pops the most recent return address in the processor.
-                // Stack underflow is detected by the processor and raises faulted.
+                // Return stack operation is handled by processor control.
             end
 
             // ================================================
@@ -307,9 +310,6 @@ module instr_decode (
                 alu_op    = `ALU_MOV;
             end
 
-            // Load the high byte of an existing register. The low byte is
-            // preserved, allowing any 16-bit constant to be built in two ops:
-            // LDI Rn, low8 ; LDIH Rn, high8.
             `OP_LDIH: begin
                 rd        = instr[10:8];
                 rs1       = instr[10:8];
@@ -327,6 +327,29 @@ module instr_decode (
 
             `OP_HALT: begin
                 halt = 1'b1;
+            end
+
+            // ================================================
+            // WAVEFORM BUFFER INSTRUCTIONS
+            // ================================================
+
+            // Encoding: opcode | 000 | RS1 | RS2 | 00
+            // RS1 supplies the output value; RS2 supplies duration.
+            `OP_WAVE_WRITE: begin
+                rs1       = instr[7:5];
+                rs2       = instr[4:2];
+
+                uses_rs1  = 1'b1;
+                uses_rs2  = 1'b1;
+
+                unit_sel  = `UNIT_WAVE;
+                wave_write = 1'b1;
+            end
+
+            // Encoding: opcode | 00000000000
+            `OP_WAVE_COMMIT: begin
+                unit_sel    = `UNIT_WAVE;
+                wave_commit = 1'b1;
             end
 
             // ================================================

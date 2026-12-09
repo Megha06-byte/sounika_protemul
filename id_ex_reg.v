@@ -43,14 +43,15 @@ module id_ex_reg (
     input wire [1:0] dec_branch_op,
     input wire       dec_branch_uses_reg,
 
+    // Waveform buffer controls
+    input wire dec_wave_write,
+    input wire dec_wave_commit,
+
     // Other controls
     input wire dec_wb_from_pin,
     input wire dec_halt,
 
-    // ==================================
     // Outputs to EX stage
-    // ==================================
-
     output reg        ex_valid,
     output reg [7:0]  ex_pc,
     output reg [15:0] ex_instruction,
@@ -62,7 +63,7 @@ module id_ex_reg (
 
     output reg [15:0] ex_operand_a,
     output reg [15:0] ex_operand_b,
-    output reg [7:0]  ex_imm8,
+    output reg [7:0] ex_imm8,
 
     output reg ex_uses_rs1,
     output reg ex_uses_rs2,
@@ -81,6 +82,10 @@ module id_ex_reg (
     output reg [1:0] ex_branch_op,
     output reg       ex_branch_uses_reg,
 
+    // Waveform buffer controls to EX
+    output reg ex_wave_write,
+    output reg ex_wave_commit,
+
     output reg ex_wb_from_pin,
     output reg ex_halt
 );
@@ -98,7 +103,7 @@ module id_ex_reg (
 
             ex_operand_a       <= 16'd0;
             ex_operand_b       <= 16'd0;
-            ex_imm8            <= 8'd0;
+            ex_imm8             <= 8'd0;
 
             ex_uses_rs1        <= 1'b0;
             ex_uses_rs2        <= 1'b0;
@@ -117,6 +122,9 @@ module id_ex_reg (
             ex_branch_op       <= 2'd0;
             ex_branch_uses_reg <= 1'b0;
 
+            ex_wave_write      <= 1'b0;
+            ex_wave_commit     <= 1'b0;
+
             ex_wb_from_pin     <= 1'b0;
             ex_halt            <= 1'b0;
         end
@@ -132,7 +140,7 @@ module id_ex_reg (
 
             ex_operand_a       <= dec_operand_a;
             ex_operand_b       <= dec_operand_b;
-            ex_imm8            <= dec_imm8;
+            ex_imm8             <= dec_imm8;
 
             ex_uses_rs1        <= dec_uses_rs1;
             ex_uses_rs2        <= dec_uses_rs2;
@@ -150,6 +158,9 @@ module id_ex_reg (
 
             ex_branch_op       <= dec_branch_op;
             ex_branch_uses_reg <= dec_branch_uses_reg;
+
+            ex_wave_write      <= dec_wave_write;
+            ex_wave_commit     <= dec_wave_commit;
 
             ex_wb_from_pin     <= dec_wb_from_pin;
             ex_halt            <= dec_halt;
