@@ -12,8 +12,9 @@ PROJECT_SOURCES = project.v \
     id_ex_reg.v if_id_reg.v instr_decode.v \
     instruction_memory.v pin_controller.v program_counter.v \
     reg_file.v timing_engine.v writeback_stage.v \
-    processor.v spi_programmer.v
-
+    processor.v spi_programmer.v \
+    sampling_engine.v waveform_subsystem.v \
+    waveform_buffer_manager.v waveform_fifo.v waveform_player.v
 ifneq ($(GATES),yes)
 
 # RTL simulation:

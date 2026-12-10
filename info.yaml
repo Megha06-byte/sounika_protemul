@@ -36,7 +36,12 @@ project:
   - "writeback_stage.v"
   - "processor.v"
   - "spi_programmer.v"
-
+  - "sampling_engine.v"
+  - "waveform_subsystem.v"
+  - "waveform_buffer_manager.v"
+  - "waveform_fifo.v"
+  - "waveform_player.v"
+  - "defines.vh"
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:

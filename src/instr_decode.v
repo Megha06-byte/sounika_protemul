@@ -353,41 +353,41 @@ module instr_decode (
             end
 
             // ================================================
-            // GENERIC SAMPLING ENGINE
+            // HARDWARE SAMPLING ENGINE
             // ================================================
 
-            // Format: opcode | RS1 | CFG_INDEX[7:0]
-            // The selected GPR supplies the 16-bit configuration value.
+            // SAMPLE_CFG: opcode | RS1 | CFG_INDEX[7:0].
             `OP_SAMPLE_CFG: begin
                 rs1      = instr[10:8];
                 imm8     = instr[7:0];
                 uses_rs1 = 1'b1;
                 unit_sel = `UNIT_SAMPLE;
+                if (instr[7:0] > `SAMPLE_CFG_WORD) begin
+                    valid = 1'b0;
+                    illegal = 1'b1;
+                end
             end
 
-            // Format: opcode | 11'b0
+            // SAMPLE_START / SAMPLE_STOP have no operands.
             `OP_SAMPLE_START: begin
                 unit_sel = `UNIT_SAMPLE;
             end
 
-            // Format: opcode | RD | 8'b0
-            // Result: {busy, done, overflow, error, fifo_level[4:0],
-            //          front_word_bits[4:0], 2'b0}.
+            `OP_SAMPLE_STOP: begin
+                unit_sel = `UNIT_SAMPLE;
+            end
+
+            // SAMPLE_STATUS / SAMPLE_READ: opcode | RD | 8'b0.
             `OP_SAMPLE_STATUS: begin
                 rd        = instr[10:8];
                 reg_write = 1'b1;
                 unit_sel  = `UNIT_SAMPLE;
             end
 
-            // Format: opcode | RD | 8'b0. Waits for and consumes one FIFO word.
             `OP_SAMPLE_READ: begin
                 rd        = instr[10:8];
                 reg_write = 1'b1;
                 unit_sel  = `UNIT_SAMPLE;
-            end
-
-            `OP_SAMPLE_STOP: begin
-                unit_sel = `UNIT_SAMPLE;
             end
 
             // ================================================

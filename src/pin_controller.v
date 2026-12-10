@@ -6,10 +6,15 @@ module pin_controller (
     // External physical inputs
     input wire [7:0] pin_in,
 
-    // Instruction interface
+    // Normal processor instruction interface
     input wire [1:0] pin_op,
     input wire [7:0] pin_mask,
     input wire [7:0] write_data,
+
+    // Waveform player interface
+    input wire       wave_gpio_write,
+    input wire [7:0] wave_gpio_mask,
+    input wire [7:0] wave_gpio_value,
 
     // Open-drain configuration
     input wire [7:0] pin_open_drain,
@@ -34,7 +39,6 @@ module pin_controller (
     localparam PIN_READ    = 2'b10;
     localparam PIN_SET_OE  = 2'b11;
 
-    // Two-stage input synchronizer
     reg [7:0] sync_stage1;
 
     // ------------------------------------------------
@@ -62,31 +66,38 @@ module pin_controller (
             pin_oe  <= 8'b0;
         end
         else begin
-            case (pin_op)
 
-                // Update only selected output pins
-                PIN_WRITE: begin
-                    pin_out <=
-                        (pin_out & ~pin_mask) |
-                        (write_data & pin_mask);
-                end
+            // Waveform player has priority over normal writes.
+            if (wave_gpio_write) begin
+                pin_out <=
+                    (pin_out & ~wave_gpio_mask) |
+                    (wave_gpio_value & wave_gpio_mask);
+            end
 
-                // Read does not modify output state
-                PIN_READ: begin
-                    pin_out <= pin_out;
-                end
+            else begin
+                case (pin_op)
 
-                // Configure all output enables
-                PIN_SET_OE: begin
-                    pin_oe <= write_data;
-                end
+                    PIN_WRITE: begin
+                        pin_out <=
+                            (pin_out & ~pin_mask) |
+                            (write_data & pin_mask);
+                    end
 
-                default: begin
-                    pin_out <= pin_out;
-                    pin_oe  <= pin_oe;
-                end
+                    PIN_READ: begin
+                        pin_out <= pin_out;
+                    end
 
-            endcase
+                    PIN_SET_OE: begin
+                        pin_oe <= write_data;
+                    end
+
+                    default: begin
+                        pin_out <= pin_out;
+                        pin_oe  <= pin_oe;
+                    end
+
+                endcase
+            end
         end
     end
 
@@ -98,14 +109,6 @@ module pin_controller (
 
     // ------------------------------------------------
     // 4. Physical output driver
-    //
-    // Push-pull:
-    //   OE=1 -> drive pin_out
-    //
-    // Open-drain:
-    //   OE=1, data=0 -> drive LOW
-    //   OE=1, data=1 -> release
-    //   OE=0         -> release
     // ------------------------------------------------
 
     assign pin_drive_enable =

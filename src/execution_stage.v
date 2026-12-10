@@ -1,12 +1,9 @@
-`include "defines.vh"
-
 module execution_stage (
     input wire clk,
     input wire reset,
 
     // Instruction and operands from ID/EX
     input wire        ex_valid,
-    input wire [4:0]  opcode,
     input wire [2:0]  unit_sel,
 
     input wire [3:0]  alu_op,
@@ -24,6 +21,11 @@ module execution_stage (
     // Waveform instruction controls
     input wire        wave_write,
     input wire        wave_commit,
+
+    // Sampling instruction identity and destination.
+    input wire [4:0]  sample_opcode,
+    input wire [2:0]  sample_rd,
+    input wire [7:0]  sample_pc,
 
     input wire [15:0] operand_a,
     input wire [15:0] operand_b,
@@ -71,6 +73,8 @@ module execution_stage (
     localparam UNIT_SAMPLE = 3'b110;
 
     localparam TIM_NOP = 2'b00;
+
+    `include "defines.vh"
 
     wire [15:0] alu_result;
     wire alu_zero;
@@ -256,191 +260,182 @@ module execution_stage (
         end
     end
 
-
     // ==========================================
-    // GENERIC SAMPLING ENGINE
+    // HARDWARE SAMPLING ENGINE (PSU RX)
     // ==========================================
+    // SAMPLE_CFG value layouts (operand_a is RS1):
+    // CAPTURE: [15]=raw mode, [10:8]=serial data pin, [7:0]=raw mask.
+    // TRIGGER/STOP: [15]=enable, [14:12]=edge pin, [11]=rising,
+    //   [10]=qualifier enable, [9:7]=qualifier pin, [6]=qualifier level.
+    // CLOCK: [15]=external clock, [14:12]=clock pin, [11]=rising.
+    // FIRST/PERIOD/COUNT: full 16-bit value.
+    // WORD: [4:0]=word width, [5]=MSB first.
+    reg sample_raw_mode;
+    reg [7:0] sample_capture_mask;
+    reg [2:0] sample_data_pin;
+    reg sample_trigger_enable, sample_trigger_rising;
+    reg [2:0] sample_trigger_pin, sample_trigger_qual_pin;
+    reg sample_trigger_qual_enable, sample_trigger_qual_level;
+    reg sample_stop_enable, sample_stop_rising;
+    reg [2:0] sample_stop_pin, sample_stop_qual_pin;
+    reg sample_stop_qual_enable, sample_stop_qual_level;
+    reg sample_external_clock, sample_clock_rising;
+    reg [2:0] sample_clock_pin;
+    reg [15:0] sample_first_delay, sample_period, sample_count;
+    reg [4:0] sample_word_width;
+    reg sample_msb_first;
 
-    // SAMPLE_CFG shadow registers. SAMPLE_START transfers the complete
-    // shadow configuration into sampling_engine in one atomic handshake.
-    reg [15:0] sample_cfg_capture;
-    reg [15:0] sample_cfg_trigger;
-    reg [15:0] sample_cfg_stop;
-    reg [15:0] sample_cfg_clock;
-    reg [15:0] sample_cfg_first;
-    reg [15:0] sample_cfg_period;
-    reg [15:0] sample_cfg_count;
-    reg [15:0] sample_cfg_word;
+    reg sample_cfg_queued;
+    reg sample_cfg_sent;
+    reg sample_start_sent;
+    reg sample_stop_sent;
+    reg sample_pc_valid;
+    reg [7:0] sample_pc_tag;
+    wire sample_same_instruction = sample_pc_valid && (sample_pc_tag == sample_pc);
+    wire sampler_cfg_ready;
+    wire sampler_busy, sampler_done, sampler_overflow, sampler_error;
+    wire sampler_rx_valid;
+    wire [15:0] sampler_rx_data;
+    wire [4:0] sampler_rx_bits;
+    wire [4:0] sampler_rx_level;
+    wire sampler_rx_ready;
+    wire sample_is_cfg = (sample_opcode == `OP_SAMPLE_CFG);
+    wire sample_is_start = (sample_opcode == `OP_SAMPLE_START);
+    wire sample_is_stop = (sample_opcode == `OP_SAMPLE_STOP);
+    wire sample_is_status = (sample_opcode == `OP_SAMPLE_STATUS);
+    wire sample_is_read = (sample_opcode == `OP_SAMPLE_READ);
+    wire sample_cfg_valid = ex_valid && (unit_sel == UNIT_SAMPLE) &&
+                            sample_is_cfg && sample_same_instruction && sample_cfg_queued && !sample_cfg_sent;
+    wire sample_start = ex_valid && (unit_sel == UNIT_SAMPLE) &&
+                        sample_is_start && sample_same_instruction && !sample_start_sent && sampler_cfg_ready;
+    wire sample_stop = ex_valid && (unit_sel == UNIT_SAMPLE) &&
+                       sample_is_stop && sample_same_instruction && !sample_stop_sent;
 
-    wire sample_cfg_active =
-        ex_valid && (unit_sel == UNIT_SAMPLE) && (opcode == `OP_SAMPLE_CFG);
-    wire sample_start_active =
-        ex_valid && (unit_sel == UNIT_SAMPLE) && (opcode == `OP_SAMPLE_START);
-    wire sample_read_active =
-        ex_valid && (unit_sel == UNIT_SAMPLE) && (opcode == `OP_SAMPLE_READ);
-    wire sample_stop_active =
-        ex_valid && (unit_sel == UNIT_SAMPLE) && (opcode == `OP_SAMPLE_STOP);
+    assign sampler_rx_ready = ex_valid && (unit_sel == UNIT_SAMPLE) &&
+                              sample_is_read && sampler_rx_valid && ex_allow_advance;
 
-    wire sample_cfg_ready;
-    wire sample_engine_busy;
-    wire sample_engine_done;
-    wire sample_engine_overflow;
-    wire sample_engine_error;
-    wire sample_rx_valid;
-    wire sample_rx_ready;
-    wire [15:0] sample_rx_data;
-    wire [4:0] sample_rx_bits;
-    wire [4:0] sample_rx_level;
+    sampling_engine #(.FIFO_DEPTH(16), .PTR_WIDTH(4), .COUNT_WIDTH(5)) SAMPLE_RX (
+        .clk(clk), .reset(reset), .pin_sampled(pin_sampled),
+        .cfg_valid(sample_cfg_valid), .cfg_ready(sampler_cfg_ready),
+        .cfg_raw_mode(sample_raw_mode), .cfg_capture_mask(sample_capture_mask),
+        .cfg_data_pin(sample_data_pin),
+        .cfg_trigger_enable(sample_trigger_enable), .cfg_trigger_pin(sample_trigger_pin),
+        .cfg_trigger_rising(sample_trigger_rising),
+        .cfg_trigger_qual_enable(sample_trigger_qual_enable),
+        .cfg_trigger_qual_pin(sample_trigger_qual_pin),
+        .cfg_trigger_qual_level(sample_trigger_qual_level),
+        .cfg_stop_enable(sample_stop_enable), .cfg_stop_pin(sample_stop_pin),
+        .cfg_stop_rising(sample_stop_rising),
+        .cfg_stop_qual_enable(sample_stop_qual_enable),
+        .cfg_stop_qual_pin(sample_stop_qual_pin), .cfg_stop_qual_level(sample_stop_qual_level),
+        .cfg_external_clock(sample_external_clock), .cfg_clock_pin(sample_clock_pin),
+        .cfg_clock_rising(sample_clock_rising), .cfg_first_delay(sample_first_delay),
+        .cfg_sample_period(sample_period), .cfg_sample_count(sample_count),
+        .cfg_word_width(sample_word_width), .cfg_msb_first(sample_msb_first),
+        .start(sample_start), .stop(sample_stop), .busy(sampler_busy),
+        .done(sampler_done), .overflow(sampler_overflow), .error(sampler_error),
+        .rx_valid(sampler_rx_valid), .rx_ready(sampler_rx_ready),
+        .rx_data(sampler_rx_data), .rx_bits(sampler_rx_bits), .rx_level(sampler_rx_level)
+    );
 
-    // START is a two-edge transaction:
-    //   1) load the complete shadow configuration;
-    //   2) pulse start on the following cycle.
-    // This avoids the nonblocking-assignment race of configuring and starting
-    // the sampler on the same clock edge.
-    localparam SAMPLE_START_IDLE  = 2'd0;
-    localparam SAMPLE_START_PULSE = 2'd1;
-    localparam SAMPLE_START_DONE  = 2'd2;
-
-    reg [1:0] sample_start_state;
-    reg sample_start_rejected;
-    reg sample_cfg_error;
-
-    wire sample_cfg_valid =
-        sample_start_active &&
-        (sample_start_state == SAMPLE_START_IDLE) &&
-        sample_cfg_ready;
-
-    wire sample_engine_start =
-        sample_start_active &&
-        (sample_start_state == SAMPLE_START_PULSE);
-
-    wire sample_engine_stop =
-        sample_stop_active && ex_allow_advance;
-
-    assign sample_rx_ready =
-        sample_read_active && sample_rx_valid && ex_allow_advance;
-
+    // Config writes update the shadow configuration on the first EX cycle.
+    // The sampler transaction is deliberately issued on the following cycle,
+    // so it sees the newly updated complete configuration bundle.
     always @(posedge clk) begin
         if (reset) begin
-            sample_cfg_capture <= 16'h0FF0; // serial GPIO0 default; raw mode disabled
-            sample_cfg_trigger <= 16'h0000;
-            sample_cfg_stop    <= 16'h0000;
-            sample_cfg_clock   <= 16'h0000;
-            sample_cfg_first   <= 16'd0;
-            sample_cfg_period  <= 16'd1;
-            sample_cfg_count   <= 16'd0;
-            sample_cfg_word    <= 16'd8; // 8-bit, LSB first
-            sample_start_state <= SAMPLE_START_IDLE;
-            sample_start_rejected <= 1'b0;
-            sample_cfg_error <= 1'b0;
+            sample_raw_mode <= 1'b0;
+            sample_capture_mask <= 8'hFF;
+            sample_data_pin <= 3'd0;
+            sample_trigger_enable <= 1'b0;
+            sample_trigger_pin <= 3'd0;
+            sample_trigger_rising <= 1'b0;
+            sample_trigger_qual_enable <= 1'b0;
+            sample_trigger_qual_pin <= 3'd0;
+            sample_trigger_qual_level <= 1'b0;
+            sample_stop_enable <= 1'b0;
+            sample_stop_pin <= 3'd0;
+            sample_stop_rising <= 1'b0;
+            sample_stop_qual_enable <= 1'b0;
+            sample_stop_qual_pin <= 3'd0;
+            sample_stop_qual_level <= 1'b0;
+            sample_external_clock <= 1'b0;
+            sample_clock_pin <= 3'd0;
+            sample_clock_rising <= 1'b0;
+            sample_first_delay <= 16'd0;
+            sample_period <= 16'd1;
+            sample_count <= 16'd0;
+            sample_word_width <= 5'd8;
+            sample_msb_first <= 1'b0;
+            sample_cfg_queued <= 1'b0;
+            sample_cfg_sent <= 1'b0;
+            sample_start_sent <= 1'b0;
+            sample_stop_sent <= 1'b0;
+            sample_pc_valid <= 1'b0;
+            sample_pc_tag <= 8'd0;
         end else begin
-            if (!sample_start_active)
-                sample_start_state <= SAMPLE_START_IDLE;
-            else begin
-                case (sample_start_state)
-                    SAMPLE_START_IDLE: begin
-                        if (!sample_cfg_ready) begin
-                            sample_start_state <= SAMPLE_START_DONE;
-                            sample_start_rejected <= 1'b1;
-                        end else begin
-                            sample_start_state <= SAMPLE_START_PULSE;
-                            sample_start_rejected <= 1'b0;
+            if (!ex_valid || (unit_sel != UNIT_SAMPLE)) begin
+                sample_cfg_queued <= 1'b0;
+                sample_cfg_sent <= 1'b0;
+                sample_start_sent <= 1'b0;
+                sample_stop_sent <= 1'b0;
+                sample_pc_valid <= 1'b0;
+            end else begin
+                if (!sample_same_instruction) begin
+                    sample_pc_valid <= 1'b1;
+                    sample_pc_tag <= sample_pc;
+                    sample_cfg_queued <= 1'b0;
+                    sample_cfg_sent <= 1'b0;
+                    sample_start_sent <= 1'b0;
+                    sample_stop_sent <= 1'b0;
+                end
+                if (sample_is_cfg && (!sample_same_instruction || (!sample_cfg_queued && !sample_cfg_sent))) begin
+                    case (imm8)
+                        `SAMPLE_CFG_CAPTURE: begin
+                            sample_raw_mode <= operand_a[15];
+                            sample_data_pin <= operand_a[10:8];
+                            sample_capture_mask <= operand_a[7:0];
                         end
-                    end
-                    SAMPLE_START_PULSE:
-                        sample_start_state <= SAMPLE_START_DONE;
-                    SAMPLE_START_DONE:
-                        sample_start_state <= SAMPLE_START_DONE;
-                    default:
-                        sample_start_state <= SAMPLE_START_DONE;
-                endcase
-            end
-
-            if (sample_cfg_active && ex_allow_advance) begin
-                case (imm8)
-                    `SAMPLE_CFG_CAPTURE: begin sample_cfg_capture <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_TRIGGER: begin sample_cfg_trigger <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_STOP:    begin sample_cfg_stop    <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_CLOCK:   begin sample_cfg_clock   <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_FIRST:   begin sample_cfg_first   <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_PERIOD:  begin sample_cfg_period  <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_COUNT:   begin sample_cfg_count   <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    `SAMPLE_CFG_WORD:    begin sample_cfg_word    <= operand_a; sample_cfg_error <= 1'b0; sample_start_rejected <= 1'b0; end
-                    default: sample_cfg_error <= 1'b1;
-                endcase
+                        `SAMPLE_CFG_TRIGGER: begin
+                            sample_trigger_enable <= operand_a[15];
+                            sample_trigger_pin <= operand_a[14:12];
+                            sample_trigger_rising <= operand_a[11];
+                            sample_trigger_qual_enable <= operand_a[10];
+                            sample_trigger_qual_pin <= operand_a[9:7];
+                            sample_trigger_qual_level <= operand_a[6];
+                        end
+                        `SAMPLE_CFG_STOP: begin
+                            sample_stop_enable <= operand_a[15];
+                            sample_stop_pin <= operand_a[14:12];
+                            sample_stop_rising <= operand_a[11];
+                            sample_stop_qual_enable <= operand_a[10];
+                            sample_stop_qual_pin <= operand_a[9:7];
+                            sample_stop_qual_level <= operand_a[6];
+                        end
+                        `SAMPLE_CFG_CLOCK: begin
+                            sample_external_clock <= operand_a[15];
+                            sample_clock_pin <= operand_a[14:12];
+                            sample_clock_rising <= operand_a[11];
+                        end
+                        `SAMPLE_CFG_FIRST: sample_first_delay <= operand_a;
+                        `SAMPLE_CFG_PERIOD: sample_period <= operand_a;
+                        `SAMPLE_CFG_COUNT: sample_count <= operand_a;
+                        `SAMPLE_CFG_WORD: begin
+                            sample_word_width <= operand_a[4:0];
+                            sample_msb_first <= operand_a[5];
+                        end
+                        default: begin end
+                    endcase
+                    sample_cfg_queued <= 1'b1;
+                end
+                if (sample_cfg_valid && sampler_cfg_ready)
+                    sample_cfg_sent <= 1'b1;
+                if (sample_start)
+                    sample_start_sent <= 1'b1;
+                if (sample_stop)
+                    sample_stop_sent <= 1'b1;
             end
         end
     end
-
-    sampling_engine #(
-        .FIFO_DEPTH  (16),
-        .PTR_WIDTH   (4),
-        .COUNT_WIDTH (5)
-    ) SAMPLE_ENGINE (
-        .clk                    (clk),
-        .reset                  (reset),
-        .pin_sampled            (pin_sampled),
-
-        .cfg_valid              (sample_cfg_valid),
-        .cfg_ready              (sample_cfg_ready),
-        .cfg_raw_mode           (sample_cfg_capture[0]),
-        .cfg_capture_mask       (sample_cfg_capture[11:4]),
-        .cfg_data_pin           (sample_cfg_capture[3:1]),
-
-        .cfg_trigger_enable     (sample_cfg_trigger[0]),
-        .cfg_trigger_pin        (sample_cfg_trigger[3:1]),
-        .cfg_trigger_rising     (sample_cfg_trigger[4]),
-        .cfg_trigger_qual_enable(sample_cfg_trigger[5]),
-        .cfg_trigger_qual_pin   (sample_cfg_trigger[8:6]),
-        .cfg_trigger_qual_level (sample_cfg_trigger[9]),
-
-        .cfg_stop_enable        (sample_cfg_stop[0]),
-        .cfg_stop_pin           (sample_cfg_stop[3:1]),
-        .cfg_stop_rising        (sample_cfg_stop[4]),
-        .cfg_stop_qual_enable   (sample_cfg_stop[5]),
-        .cfg_stop_qual_pin      (sample_cfg_stop[8:6]),
-        .cfg_stop_qual_level    (sample_cfg_stop[9]),
-
-        .cfg_external_clock     (sample_cfg_clock[0]),
-        .cfg_clock_pin          (sample_cfg_clock[3:1]),
-        .cfg_clock_rising       (sample_cfg_clock[4]),
-
-        .cfg_first_delay        (sample_cfg_first),
-        .cfg_sample_period      (sample_cfg_period),
-        .cfg_sample_count       (sample_cfg_count),
-        .cfg_word_width         (sample_cfg_word[4:0]),
-        .cfg_msb_first           (sample_cfg_word[5]),
-
-        .start                  (sample_engine_start),
-        .stop                   (sample_engine_stop),
-
-        .busy                   (sample_engine_busy),
-        .done                   (sample_engine_done),
-        .overflow               (sample_engine_overflow),
-        .error                  (sample_engine_error),
-
-        .rx_valid               (sample_rx_valid),
-        .rx_ready               (sample_rx_ready),
-        .rx_data                (sample_rx_data),
-        .rx_bits                (sample_rx_bits),
-        .rx_level               (sample_rx_level)
-    );
-
-    wire [15:0] sample_status_data = {
-        sample_engine_busy,
-        sample_engine_done,
-        sample_engine_overflow,
-        (sample_engine_error | sample_start_rejected | sample_cfg_error),
-        sample_rx_level,
-        sample_rx_bits,
-        2'b00
-    };
-
-    wire sample_ex_complete =
-        (opcode == `OP_SAMPLE_START) ? (sample_start_state == SAMPLE_START_DONE) :
-        (opcode == `OP_SAMPLE_READ)  ? sample_rx_valid :
-                                       1'b1;
-
 
     // ==========================================
     // COMPLETION CONTROL
@@ -460,7 +455,11 @@ module execution_stage (
              1'b1) :
 
         (unit_sel == UNIT_SAMPLE) ?
-            sample_ex_complete :
+            (sample_is_cfg ? (sample_same_instruction && sample_cfg_sent) :
+             sample_is_start ? (sample_same_instruction && sample_start_sent) :
+             sample_is_stop ? (sample_same_instruction && sample_stop_sent) :
+             sample_is_read ? sampler_rx_valid :
+             sample_is_status ? 1'b1 : 1'b1) :
 
         1'b1;
 
@@ -475,8 +474,10 @@ module execution_stage (
 
     assign ex_result_data =
         (unit_sel == UNIT_ALU) ? alu_result :
-        (unit_sel == UNIT_SAMPLE && opcode == `OP_SAMPLE_STATUS) ? sample_status_data :
-        (unit_sel == UNIT_SAMPLE && opcode == `OP_SAMPLE_READ)   ? sample_rx_data :
+        (unit_sel == UNIT_SAMPLE && sample_is_read) ? sampler_rx_data :
+        (unit_sel == UNIT_SAMPLE && sample_is_status) ?
+            {7'd0, sampler_rx_level, sampler_error, sampler_overflow,
+             sampler_done, sampler_busy} :
         16'd0;
 
 endmodule

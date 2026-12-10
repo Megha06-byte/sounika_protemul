@@ -73,6 +73,7 @@ module processor (
     wire [7:0] dec_pin_mask;
     wire [2:0] dec_pin_index;
     wire dec_branch_uses_reg, dec_wb_from_pin;
+    wire dec_wave_write, dec_wave_commit;
 
     instr_decode u_decode (
         .instr(id_instruction), .opcode(dec_opcode), .rd(dec_rd),
@@ -84,7 +85,8 @@ module processor (
         .pin_mask(dec_pin_mask), .timing_op(dec_timing_op),
         .pin_index(dec_pin_index), .wait_cond(dec_wait_cond),
         .branch_op(dec_branch_op), .branch_uses_reg(dec_branch_uses_reg),
-        .wb_from_pin(dec_wb_from_pin)
+        .wb_from_pin(dec_wb_from_pin),
+        .wave_write(dec_wave_write), .wave_commit(dec_wave_commit)
     );
 
     wire [15:0] rf_data1, rf_data2;
@@ -111,8 +113,7 @@ module processor (
     wire [7:0] ex_pc;
     wire [15:0] ex_instruction;
     wire [4:0] ex_opcode;
-    wire ex_wave_write  = ex_valid && (ex_opcode == `OP_WAVE_WRITE);
-    wire ex_wave_commit = ex_valid && (ex_opcode == `OP_WAVE_COMMIT);
+    wire ex_wave_write, ex_wave_commit;
     wire [2:0] ex_rd, ex_rs1, ex_rs2;
     wire [15:0] ex_operand_a, ex_operand_b;
     wire [7:0] ex_imm8;
@@ -157,6 +158,7 @@ module processor (
         .dec_branch_op(dec_branch_op),
         .dec_branch_uses_reg(dec_branch_uses_reg),
         .dec_wb_from_pin(dec_wb_from_pin), .dec_halt(dec_halt),
+        .dec_wave_write(dec_wave_write), .dec_wave_commit(dec_wave_commit),
         .ex_valid(ex_valid), .ex_pc(ex_pc), .ex_instruction(ex_instruction),
         .ex_opcode(ex_opcode), .ex_rd(ex_rd), .ex_rs1(ex_rs1), .ex_rs2(ex_rs2),
         .ex_operand_a(ex_operand_a), .ex_operand_b(ex_operand_b),
@@ -167,7 +169,8 @@ module processor (
         .ex_timing_op(ex_timing_op), .ex_pin_index(ex_pin_index),
         .ex_wait_cond(ex_wait_cond), .ex_branch_op(ex_branch_op),
         .ex_branch_uses_reg(ex_branch_uses_reg),
-        .ex_wb_from_pin(ex_wb_from_pin), .ex_halt(ex_halt)
+        .ex_wb_from_pin(ex_wb_from_pin), .ex_halt(ex_halt),
+        .ex_wave_write(ex_wave_write), .ex_wave_commit(ex_wave_commit)
     );
 
     // ------------------------------ EX ------------------------------
@@ -196,12 +199,13 @@ module processor (
 
     execution_stage u_execute (
         .clk(clk), .reset(reset), .ex_valid(ex_valid),
-        .opcode(ex_opcode), .unit_sel(ex_unit_sel), .alu_op(ex_alu_op),
+        .unit_sel(ex_unit_sel), .alu_op(ex_alu_op),
         .branch_op(ex_branch_op), .branch_uses_reg(ex_branch_uses_reg),
         .pin_op(ex_pin_op), .pin_mask(ex_pin_mask),
         .pin_open_drain(pin_open_drain), .timing_op(ex_timing_op),
         .pin_index(ex_pin_index), .wait_cond(ex_wait_cond),
         .wave_write(ex_wave_write), .wave_commit(ex_wave_commit),
+        .sample_opcode(ex_opcode), .sample_rd(ex_rd), .sample_pc(ex_pc),
         .operand_a(ex_exec_operand_a), .operand_b(ex_exec_operand_b),
         .imm8(ex_imm8), .pin_in(pin_in), .ex_allow_advance(1'b1),
         .ex_complete(ex_complete), .ex_result_valid(ex_result_valid),
