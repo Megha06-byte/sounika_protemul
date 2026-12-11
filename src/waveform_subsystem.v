@@ -41,91 +41,154 @@ module waveform_subsystem #(
     output wire [7:0]  wave_gpio_value,
 
     // High while the player owns the GPIO waveform output.
-    output wire        wave_gpio_owned
+    output wire        wave_gpio_owned,
+
+    input wire wave_gen_req,
+    output wire wave_gen_grant,
+    output reg wave_gen_buffer_id
 );
 
-    // ------------------------------------------------------------------
-    // Buffer manager
-    // ------------------------------------------------------------------
-    wire        gen_available;
-    wire        gen_grant;
-    wire [0:0]  gen_candidate_id;
+    // 1. FIFO STATE DEFINITIONS
 
-    wire        tx_available;
-    wire        tx_grant;
-    wire [0:0]  tx_candidate_id;
+    localparam [1:0] FREE    = 2'b00;
+    localparam [1:0] FILLING = 2'b01;
+    localparam [1:0] READY   = 2'b10;
+    localparam [1:0] PLAYING = 2'b11;
 
-    reg         gen_owned;
-    reg  [0:0]  gen_owned_id;
-    reg  [0:0]  playing_buffer_id;
-    reg         player_has_buffer;
+    // Independent state registers for the two FIFOs.
+    reg [1:0] fifo0_state;
+    reg [1:0] fifo1_state;
 
-    wire [3:0]  buffer_states;
+    // 2. OWNERSHIP REGISTERS
 
-    wire        generation_done;
-    wire        transmission_done;
+    // Generation ownership.
+    reg gen_owned;
+    reg gen_buffer_id;
 
-    // Request a FREE buffer only when the producer has a write to perform
-    // and does not already own a buffer.
-    wire gen_requested = wave_wr_valid && !gen_owned;
+    // Playback ownership.
+    reg player_has_buffer;
+    reg playing_buffer_id;
 
-    // The player's commit_ready is asserted only when it is idle and the
-    // selected READY FIFO contains data. That condition drives tx request.
-    wire player_commit_ready;
-    wire tx_requested = tx_available && player_commit_ready;
+    // Indicates that the initial allocation has happened.
+    reg started;
 
-    waveform_buffer_manager #(
-        .BUFFER_COUNT    (2),
-        .BUFFER_ID_WIDTH (1)
-    ) u_buffer_manager (
-        .clk                         (clk),
-        .rst                         (reset),
 
-        .gen_requested               (gen_requested),
-        .gen_available               (gen_available),
-        .gen_ready                   (gen_grant),
-        .gen_buffer_id               (gen_candidate_id),
-        .generation_done             (generation_done),
-        .generation_done_buffer_id   (gen_owned_id),
 
-        .tx_requested                (tx_requested),
-        .tx_available                (tx_available),
-        .tx_ready                    (tx_grant),
-        .tx_buffer_id                (tx_candidate_id),
-        .transmission_done           (transmission_done),
-        .transmission_done_buffer_id (playing_buffer_id),
+    // 3. FIFO SIGNALS
 
-        .buffer_states               (buffer_states)
-    );
+    wire fifo0_wr_valid;
+    wire fifo1_wr_valid;
 
-    // Retain the generation buffer ID for the entire FILLING interval.
-    // On the first write, gen_grant and wave_wr_ready can be asserted
-    // combinationally, so the write and acquisition occur on the same edge.
-    wire [0:0] active_gen_id = gen_owned ? gen_owned_id : gen_candidate_id;
-    wire       gen_can_write = gen_owned || gen_grant;
-
-    // ------------------------------------------------------------------
-    // Two waveform FIFOs
-    // ------------------------------------------------------------------
     wire fifo0_wr_ready;
     wire fifo1_wr_ready;
+
     wire fifo0_rd_valid;
     wire fifo1_rd_valid;
+
     wire fifo0_rd_ready;
     wire fifo1_rd_ready;
+
     wire [31:0] fifo0_rd_data;
     wire [31:0] fifo1_rd_data;
+
     wire [FIFO_COUNT_WIDTH-1:0] fifo0_level;
     wire [FIFO_COUNT_WIDTH-1:0] fifo1_level;
 
-    wire fifo0_wr_valid = wave_wr_valid && gen_can_write &&
-                          (active_gen_id == 1'b0);
-    wire fifo1_wr_valid = wave_wr_valid && gen_can_write &&
-                          (active_gen_id == 1'b1);
 
+
+    // 4. GENERATION BUFFER ALLOCATOR
+
+    reg allocation_available;
+    reg allocation_buffer_id;
+
+    always @(*) begin
+
+        allocation_available = 1'b0;
+        allocation_buffer_id = 1'b0;
+
+        // --------------------------------------------------------
+        // Initial allocation:
+        // Both FIFOs are FREE.
+        // The upstream arbiter must allow only MAIN to request
+        // this initial allocation.
+        // FIFO 0 is always selected.
+        // --------------------------------------------------------
+
+        if (!started &&
+            (fifo0_state == FREE) &&
+            (fifo1_state == FREE)) begin
+
+            allocation_available = 1'b1;
+            allocation_buffer_id = 1'b0;
+
+        end
+
+        // --------------------------------------------------------
+        // FIFO 0 PLAYING, FIFO 1 FREE.
+        // Allocate FIFO 1.
+        // --------------------------------------------------------
+
+        else if ((fifo0_state == PLAYING) &&
+                 (fifo1_state == FREE)) begin
+
+            allocation_available = 1'b1;
+            allocation_buffer_id = 1'b1;
+
+        end
+
+        // --------------------------------------------------------
+        // FIFO 1 PLAYING, FIFO 0 FREE.
+        // Allocate FIFO 0.
+        // --------------------------------------------------------
+
+        else if ((fifo1_state == PLAYING) &&
+                 (fifo0_state == FREE)) begin
+
+            allocation_available = 1'b1;
+            allocation_buffer_id = 1'b0;
+
+        end
+
+    end
+
+    // Allocation is accepted only when the producer requests it.
+    // Do not allocate on the cycle in which playback completes.
+    assign wave_gen_grant =
+        wave_gen_req &&
+        allocation_available &&
+        !gen_owned &&
+        !wave_done;
+
+    // The selected FIFO ID accompanies the grant.
+    assign wave_gen_buffer_id = allocation_buffer_id;
+
+    wire gen_fire = wave_gen_req && wave_gen_grant;
+
+
+
+    // 5. FIFO WRITE ROUTING
+
+    // Only the currently owned FILLING FIFO receives writes.
+    assign fifo0_wr_valid =
+        wave_wr_valid &&
+        gen_owned &&
+        (gen_buffer_id == 1'b0);
+
+    assign fifo1_wr_valid =
+        wave_wr_valid &&
+        gen_owned &&
+        (gen_buffer_id == 1'b1);
+
+    // Producer sees ready from its allocated FIFO.
     assign wave_wr_ready =
-        gen_can_write &&
-        ((active_gen_id == 1'b0) ? fifo0_wr_ready : fifo1_wr_ready);
+        gen_owned &&
+        ((gen_buffer_id == 1'b0) ?
+            fifo0_wr_ready : fifo1_wr_ready);
+
+    // Actual accepted write.
+    wire gen_write_fire = wave_wr_valid && wave_wr_ready;
+
+    // 6. FIFO 0 INSTANCE
 
     waveform_fifo #(
         .DATA_WIDTH  (32),
@@ -135,15 +198,21 @@ module waveform_subsystem #(
     ) u_wave_fifo0 (
         .clk       (clk),
         .rst_n     (~reset),
+
         .wr_valid  (fifo0_wr_valid),
         .wr_ready  (fifo0_wr_ready),
         .wr_data   (wave_wr_data),
         .wr_lock   (1'b0),
+
         .rd_valid  (fifo0_rd_valid),
         .rd_ready  (fifo0_rd_ready),
         .rd_data   (fifo0_rd_data),
+
         .level     (fifo0_level)
     );
+
+
+    // 7. FIFO 1 INSTANCE
 
     waveform_fifo #(
         .DATA_WIDTH  (32),
@@ -153,51 +222,114 @@ module waveform_subsystem #(
     ) u_wave_fifo1 (
         .clk       (clk),
         .rst_n     (~reset),
+
         .wr_valid  (fifo1_wr_valid),
         .wr_ready  (fifo1_wr_ready),
         .wr_data   (wave_wr_data),
         .wr_lock   (1'b0),
+
         .rd_valid  (fifo1_rd_valid),
         .rd_ready  (fifo1_rd_ready),
         .rd_data   (fifo1_rd_data),
+
         .level     (fifo1_level)
     );
 
-    // Report the fill level of the buffer currently owned by generation.
-    // This preserves the original wave_level meaning for the producer side.
-    assign wave_level = !gen_owned
-                      ? {FIFO_COUNT_WIDTH{1'b0}}
-                      : ((gen_owned_id == 1'b0) ? fifo0_level : fifo1_level);
+    //commit gate
+   
+    // Commit is permitted if:
+    //   a) The generation producer owns a FIFO.
+    //   b) The FIFO already contains data OR a final write is
+    //      being accepted in the same cycle.
+    //
+    // This supports simultaneous final write + commit.
 
-    // ------------------------------------------------------------------
-    // Player read-path mux
-    // ------------------------------------------------------------------
-    wire        player_fifo_valid;
-    wire        player_fifo_ready;
+    wire gen_buffer_nonempty =
+        gen_owned &&
+        ((gen_buffer_id == 1'b0) ?
+            (fifo0_level != 0) : (fifo1_level != 0));
+
+    assign wave_commit_ready =
+        gen_owned &&
+        (gen_buffer_nonempty || gen_write_fire);
+
+    wire commit_fire = wave_commit && wave_commit_ready;
+
+
+    // 9. PLAYBACK BUFFER SELECTION
+
+    reg tx_candidate_valid;
+    reg tx_candidate_id;
+
+    always @(*) begin
+
+        tx_candidate_valid = 1'b0;
+        tx_candidate_id = 1'b0;
+
+        // Only search for a new playback buffer when the player
+        // does not currently own one.
+        if (!player_has_buffer) begin
+
+            if (fifo0_state == READY) begin
+
+                tx_candidate_valid = 1'b1;
+                tx_candidate_id = 1'b0;
+
+            end
+
+            else if (fifo1_state == READY) begin
+
+                tx_candidate_valid = 1'b1;
+                tx_candidate_id = 1'b1;
+
+            end
+
+        end
+
+    end
+
+    wire player_commit_ready;
+
+    // Player accepts the selected READY FIFO.
+    wire tx_grant =
+        tx_candidate_valid &&
+        player_commit_ready;
+
+
+    // 10. PLAYER FIFO READ MUX
+
+    wire player_fifo_valid;
+    wire player_fifo_ready;
     wire [31:0] player_fifo_data;
 
-    // Before a playback grant, inspect the manager's READY candidate so
-    // the player can assert commit_ready. After the grant edge, use the
-    // registered playing_buffer_id for the entire playback interval.
-    //
-    // Do NOT use wave_gpio_owned here: the player's buffer_locked output
-    // asserts combinationally in the commit-acceptance cycle. Feeding that
-    // signal back into this mux would create a combinational loop through
-    // tx_grant -> buffer_locked -> FIFO mux -> commit_ready -> tx_grant.
-    wire [0:0] player_read_buffer_id =
-        player_has_buffer ? playing_buffer_id : tx_candidate_id;
+    // Before acquisition, select the READY candidate.
+    // After acquisition, select the registered PLAYING FIFO.
+    wire player_read_buffer_id =
+        player_has_buffer ?
+            playing_buffer_id : tx_candidate_id;
 
     assign player_fifo_valid =
-        (player_read_buffer_id == 1'b0) ? fifo0_rd_valid : fifo1_rd_valid;
+        (player_read_buffer_id == 1'b0) ?
+            fifo0_rd_valid : fifo1_rd_valid;
 
     assign player_fifo_data =
-        (player_read_buffer_id == 1'b0) ? fifo0_rd_data : fifo1_rd_data;
+        (player_read_buffer_id == 1'b0) ?
+            fifo0_rd_data : fifo1_rd_data;
 
-    // Only the FIFO that has been granted to the player can be popped.
+    // Only the FIFO owned by the player can be popped.
     assign fifo0_rd_ready =
-        player_fifo_ready && (playing_buffer_id == 1'b0);
+        player_has_buffer &&
+        player_fifo_ready &&
+        (playing_buffer_id == 1'b0);
+
     assign fifo1_rd_ready =
-        player_fifo_ready && (playing_buffer_id == 1'b1);
+        player_has_buffer &&
+        player_fifo_ready &&
+        (playing_buffer_id == 1'b1);
+
+
+    
+    // 11. WAVEFORM PLAYER
 
     waveform_player u_waveform_player (
         .clk             (clk),
@@ -219,44 +351,217 @@ module waveform_subsystem #(
         .done            (wave_done)
     );
 
-    // Commit is accepted when the current generation buffer is owned and
-    // non-empty. It changes FILLING -> READY; it does not wait for playback.
-    wire gen_buffer_nonempty =
-        gen_owned &&
-        ((gen_owned_id == 1'b0) ? (fifo0_level != 0) : (fifo1_level != 0));
+    // 12. FIFO 0 STATE MACHINE
 
-    assign wave_commit_ready = gen_buffer_nonempty;
-    assign generation_done = wave_commit && wave_commit_ready;
-
-    // Player completion releases the PLAYING buffer back to FREE.
-    assign transmission_done = wave_done;
-
-    // ------------------------------------------------------------------
-    // Ownership ID bookkeeping
-    // ------------------------------------------------------------------
     always @(posedge clk) begin
+
         if (reset) begin
-            gen_owned         <= 1'b0;
-            gen_owned_id      <= 1'b0;
-            playing_buffer_id <= 1'b0;
-            player_has_buffer <= 1'b0;
-        end else begin
-            if (gen_grant) begin
-                gen_owned    <= 1'b1;
-                gen_owned_id <= gen_candidate_id;
+
+            fifo0_state <= FREE;
+
+        end
+        else begin
+
+            case (fifo0_state)
+
+                FREE: begin
+
+                    if (gen_fire &&
+                        (allocation_buffer_id == 1'b0)) begin
+
+                        fifo0_state <= FILLING;
+
+                    end
+
+                end
+
+                FILLING: begin
+
+                    if (commit_fire &&
+                        (gen_buffer_id == 1'b0)) begin
+
+                        fifo0_state <= READY;
+
+                    end
+
+                end
+
+                READY: begin
+
+                    if (tx_grant &&
+                        (tx_candidate_id == 1'b0)) begin
+
+                        fifo0_state <= PLAYING;
+
+                    end
+
+                end
+
+                PLAYING: begin
+
+                    if (wave_done) begin
+
+                        fifo0_state <= FREE;
+
+                    end
+
+                end
+
+                default: begin
+
+                    fifo0_state <= FREE;
+
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // 13. FIFO 1 STATE MACHINE
+
+    always @(posedge clk) begin
+
+        if (reset) begin
+
+            fifo1_state <= FREE;
+
+        end
+        else begin
+
+            case (fifo1_state)
+
+                FREE: begin
+
+                    if (gen_fire &&
+                        (allocation_buffer_id == 1'b1)) begin
+
+                        fifo1_state <= FILLING;
+
+                    end
+
+                end
+
+                FILLING: begin
+
+                    if (commit_fire &&
+                        (gen_buffer_id == 1'b1)) begin
+
+                        fifo1_state <= READY;
+
+                    end
+
+                end
+
+                READY: begin
+
+                    if (tx_grant &&
+                        (tx_candidate_id == 1'b1)) begin
+
+                        fifo1_state <= PLAYING;
+
+                    end
+
+                end
+
+                PLAYING: begin
+
+                    if (wave_done) begin
+
+                        fifo1_state <= FREE;
+
+                    end
+
+                end
+
+                default: begin
+
+                    fifo1_state <= FREE;
+
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // 14. GENERATION OWNERSHIP REGISTER
+
+    always @(posedge clk) begin
+
+        if (reset) begin
+
+            gen_owned     <= 1'b0;
+            gen_buffer_id <= 1'b0;
+            started       <= 1'b0;
+
+        end
+        else begin
+
+            // Acquire the allocated FIFO.
+            if (gen_fire) begin
+
+                gen_owned     <= 1'b1;
+                gen_buffer_id <= allocation_buffer_id;
+                started       <= 1'b1;
+
             end
 
-            if (generation_done)
+            // Release ownership only after accepted commit.
+            if (commit_fire) begin
+
                 gen_owned <= 1'b0;
 
-            if (tx_grant) begin
-                playing_buffer_id <= tx_candidate_id;
-                player_has_buffer <= 1'b1;
             end
 
-            if (wave_done)
-                player_has_buffer <= 1'b0;
         end
+
     end
+
+    // 15. PLAYBACK OWNERSHIP REGISTER
+
+    always @(posedge clk) begin
+
+        if (reset) begin
+
+            player_has_buffer <= 1'b0;
+            playing_buffer_id <= 1'b0;
+
+        end
+        else begin
+
+            // Acquire READY FIFO for playback.
+            if (tx_grant) begin
+
+                player_has_buffer <= 1'b1;
+                playing_buffer_id <= tx_candidate_id;
+
+            end
+
+            // Release the FIFO after playback completion.
+            if (wave_done) begin
+
+                player_has_buffer <= 1'b0;
+
+            end
+
+        end
+
+    end
+
+
+    // 16. GENERATION FIFO LEVEL
+
+    // Preserve the original wave_level meaning:
+    // report the level of the currently FILLING FIFO.
+
+    assign wave_level =
+        !gen_owned ?
+            {FIFO_COUNT_WIDTH{1'b0}} :
+
+        (gen_buffer_id == 1'b0) ?
+            fifo0_level : fifo1_level;
 
 endmodule

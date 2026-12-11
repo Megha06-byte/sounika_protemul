@@ -23,7 +23,11 @@ module timing_engine (
     output reg busy,
     output reg done,
     output reg timeout,
-    output reg error
+    output reg error,
+
+    input wire req, 
+    output wire ready,
+    output wire accept
 );
 
     // Timing operation encodings
@@ -56,6 +60,9 @@ module timing_engine (
     wire previous_pin;
 
     wire wait_condition_met;
+
+    assign ready = (state == IDLE);
+    assign accept = req && ready;
 
     assign current_pin  = pin_value[selected_pin];
     assign previous_pin = previous_pins[selected_pin];
@@ -114,7 +121,7 @@ module timing_engine (
 
                     busy <= 1'b0;
 
-                    if (start) begin
+                    if (accept) begin
 
                         case (timing_op)
 

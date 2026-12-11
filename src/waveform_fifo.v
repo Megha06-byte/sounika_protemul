@@ -41,10 +41,12 @@ module waveform_fifo #(
     assign push = wr_valid && wr_ready;
     assign pop  = rd_valid && rd_ready;
 
+    localparam [PTR_WIDTH-1:0] LAST_PTR = DEPTH - 1;
+
     function [PTR_WIDTH-1:0] increment_ptr;
         input [PTR_WIDTH-1:0] ptr;
         begin
-            if (ptr == DEPTH-1)
+            if (ptr == LAST_PTR)
                 increment_ptr = {PTR_WIDTH{1'b0}};
             else
                 increment_ptr = ptr + 1'b1;

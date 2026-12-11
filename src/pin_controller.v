@@ -31,7 +31,12 @@ module pin_controller (
 
     // Physical output interface
     output wire [7:0] pin_drive,
-    output wire [7:0] pin_drive_enable
+    output wire [7:0] pin_drive_enable,
+
+    input wire gpio_req,
+
+    output wire gpio_ready,
+    output wire gpio_accept
 );
 
     localparam PIN_NOP     = 2'b00;
@@ -40,6 +45,9 @@ module pin_controller (
     localparam PIN_SET_OE  = 2'b11;
 
     reg [7:0] sync_stage1;
+
+    assign gpio_ready = 1; //can intake new req at every clk cycle
+    assign gpio_accept = gpio_req && gpio_ready;
 
     // ------------------------------------------------
     // 1. Input synchronization

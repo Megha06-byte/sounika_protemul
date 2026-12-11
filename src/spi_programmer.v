@@ -17,6 +17,12 @@ module spi_programmer (
     output reg [15:0] prog_data,
     output reg        prog_clear,
 
+    // Independent helper instruction-memory programming channel.
+    output reg        helper_prog_we,
+    output reg [7:0]  helper_prog_addr,
+    output reg [15:0] helper_prog_data,
+    output reg        helper_prog_clear,
+
     // Active-high processor reset
     output reg        cpu_reset
 );
@@ -66,6 +72,8 @@ module spi_programmer (
     localparam [7:0] CMD_CLEAR  = 8'hC0;
     localparam [7:0] CMD_WRITE  = 8'hA5;
     localparam [7:0] CMD_FINISH = 8'hF0;
+    localparam [7:0] CMD_SELECT_MAIN   = 8'hB0;
+    localparam [7:0] CMD_SELECT_HELPER = 8'hB1;
 
     localparam [1:0] STATE_CMD      = 2'd0;
     localparam [1:0] STATE_WRITE_HI = 2'd1;
@@ -77,6 +85,7 @@ module spi_programmer (
     reg [2:0] bit_count;
 
     reg [7:0] instruction_high;
+    reg selected_helper;
 
     // Startup invalidation is mandatory because valid_bits
     // in instruction_memory is not reset by the CPU reset.
@@ -102,6 +111,11 @@ module spi_programmer (
             prog_addr            <= 8'd0;
             prog_data            <= 16'd0;
             prog_clear           <= 1'b0;
+            helper_prog_we       <= 1'b0;
+            helper_prog_addr     <= 8'd0;
+            helper_prog_data     <= 16'd0;
+            helper_prog_clear    <= 1'b0;
+            selected_helper      <= 1'b0;
 
             cpu_reset            <= 1'b1;
             startup_clear_pending <= 1'b1;
@@ -109,14 +123,18 @@ module spi_programmer (
         else begin
 
             // Default: programming controls are one-cycle pulses.
-            prog_we    <= 1'b0;
-            prog_clear <= 1'b0;
+            prog_we           <= 1'b0;
+            prog_clear        <= 1'b0;
+            helper_prog_we   <= 1'b0;
+            helper_prog_clear <= 1'b0;
 
             // The memory consumes the previous cycle's prog_we.
             // Increment the address at that same edge, not when
             // the write pulse is first generated.
             if (prog_we)
                 prog_addr <= prog_addr + 8'd1;
+            if (helper_prog_we)
+                helper_prog_addr <= helper_prog_addr + 8'd1;
 
             // ----------------------------------------------------
             // Startup: invalidate any old/unknown program once.
@@ -124,7 +142,9 @@ module spi_programmer (
 
             if (startup_clear_pending) begin
                 prog_clear            <= 1'b1;
+                helper_prog_clear    <= 1'b1;
                 prog_addr             <= 8'd0;
+                helper_prog_addr     <= 8'd0;
                 cpu_reset             <= 1'b1;
                 startup_clear_pending <= 1'b0;
 
@@ -163,9 +183,22 @@ module spi_programmer (
                             case (received_byte)
 
                                 CMD_CLEAR: begin
-                                    prog_clear <= 1'b1;
-                                    prog_addr  <= 8'd0;
-                                    cpu_reset  <= 1'b1;
+                                    if (selected_helper) begin
+                                        helper_prog_clear <= 1'b1;
+                                        helper_prog_addr  <= 8'd0;
+                                    end else begin
+                                        prog_clear <= 1'b1;
+                                        prog_addr  <= 8'd0;
+                                    end
+                                    cpu_reset <= 1'b1;
+                                end
+
+                                CMD_SELECT_MAIN: begin
+                                    selected_helper <= 1'b0;
+                                end
+
+                                CMD_SELECT_HELPER: begin
+                                    selected_helper <= 1'b1;
                                 end
 
                                 CMD_WRITE: begin
@@ -199,14 +232,13 @@ module spi_programmer (
                         // ----------------------------------------
 
                         STATE_WRITE_LO: begin
-                            prog_data <= {
-                                instruction_high,
-                                received_byte
-                            };
-
-                            // Memory consumes this pulse on the
-                            // following clk edge.
-                            prog_we <= 1'b1;
+                            if (selected_helper) begin
+                                helper_prog_data <= {instruction_high, received_byte};
+                                helper_prog_we   <= 1'b1;
+                            end else begin
+                                prog_data <= {instruction_high, received_byte};
+                                prog_we   <= 1'b1;
+                            end
 
                             state <= STATE_CMD;
                         end
