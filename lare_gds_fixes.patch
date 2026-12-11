@@ -1,0 +1,183 @@
+--- a/src/execution.v
++++ b/src/execution.v
+@@ -307,7 +307,7 @@
+         .timing_active(main_timing_active),
+         .timing_timeout(main_timing_timeout_status),
+         .timing_error(main_timing_error),
+-        .wave_busy(main_wave_busy), .wave_done(main_wave_done),
++        .wave_busy(), .wave_done(),
+         .branch_taken(main_branch_taken), .branch_target(main_branch_target),
+ 
+         .main_gpio_req(main_gpio_req), .main_gpio_op(main_gpio_op),
+@@ -400,7 +400,7 @@
+         .timing_active(helper_timing_active),
+         .timing_timeout(helper_timing_timeout_status),
+         .timing_error(helper_timing_error),
+-        .wave_busy(helper_wave_busy), .wave_done(helper_wave_done),
++        .wave_busy(), .wave_done(),
+         .branch_taken(helper_branch_taken), .branch_target(helper_branch_target),
+ 
+         .helper_gpio_req(helper_gpio_req), .helper_gpio_op(helper_gpio_op),
+--- a/src/pin_controller.v
++++ b/src/pin_controller.v
+@@ -31,12 +31,7 @@
+ 
+     // Physical output interface
+     output wire [7:0] pin_drive,
+-    output wire [7:0] pin_drive_enable,
+-
+-    input wire gpio_req,
+-
+-    output wire gpio_ready,
+-    output wire gpio_accept
++    output wire [7:0] pin_drive_enable
+ );
+ 
+     localparam PIN_NOP     = 2'b00;
+@@ -46,8 +41,6 @@
+ 
+     reg [7:0] sync_stage1;
+ 
+-    assign gpio_ready = 1; //can intake new req at every clk cycle
+-    assign gpio_accept = gpio_req && gpio_ready;
+ 
+     // ------------------------------------------------
+     // 1. Input synchronization
+--- a/src/processor_helper.v
++++ b/src/processor_helper.v
+@@ -155,6 +155,7 @@
+     // Local CALL/RET return-address stack.
+     reg [7:0] return_stack [0:7];
+     reg [3:0] return_stack_count;
++    wire [2:0] return_stack_top_index = return_stack_count[2:0] - 3'd1;
+     wire ex_call = ex_valid && (ex_opcode == `OP_CALL);
+     wire ex_ret  = ex_valid && (ex_opcode == `OP_RET);
+     wire call_overflow = ex_call && (return_stack_count == 4'd8);
+@@ -167,7 +168,7 @@
+     wire effective_branch_taken = helper_branch_taken || call_redirect || ret_redirect;
+     wire [7:0] effective_branch_target =
+         call_redirect ? ex_imm8 :
+-        ret_redirect ? return_stack[return_stack_count - 1'b1] :
++        ret_redirect ? return_stack[return_stack_top_index] :
+         helper_branch_target;
+     assign branch_taken = effective_branch_taken;
+     assign branch_target = effective_branch_target;
+--- a/src/processor_main.v
++++ b/src/processor_main.v
+@@ -117,6 +117,7 @@
+ 
+     wire [15:0] rf_data1, rf_data2;
+     wire [2:0] wb_rd;
++    wire [2:0] rf_waddr;
+     wire [15:0] wb_data;
+     wire wb_valid, wb_reg_write, wb_from_pin, wb_halt;
+     wire rf_we;
+@@ -124,7 +125,7 @@
+     reg_file u_regfile (
+         .clk(clk), .reset(reset), .rs1(dec_rs1), .rs2(dec_rs2),
+         .read_data1(rf_data1), .read_data2(rf_data2),
+-        .rd(wb_rd), .write_data(wb_data), .reg_write(rf_we)
++        .rd(rf_waddr), .write_data(wb_data), .reg_write(rf_we)
+     );
+ 
+     // WB-to-ID bypass.
+@@ -154,6 +155,7 @@
+     // Local CALL/RET return-address stack.
+     reg [7:0] return_stack [0:7];
+     reg [3:0] return_stack_count;
++    wire [2:0] return_stack_top_index = return_stack_count[2:0] - 3'd1;
+     wire ex_call = ex_valid && (ex_opcode == `OP_CALL);
+     wire ex_ret  = ex_valid && (ex_opcode == `OP_RET);
+     wire call_overflow = ex_call && (return_stack_count == 4'd8);
+@@ -166,7 +168,7 @@
+     wire effective_branch_taken = main_branch_taken || call_redirect || ret_redirect;
+     wire [7:0] effective_branch_target =
+         call_redirect ? ex_imm8 :
+-        ret_redirect ? return_stack[return_stack_count - 1'b1] :
++        ret_redirect ? return_stack[return_stack_top_index] :
+         main_branch_target;
+     assign branch_taken = effective_branch_taken;
+     assign branch_target = effective_branch_target;
+@@ -257,7 +259,7 @@
+         .wb_valid(wb_stage_valid), .wb_reg_write(wb_stage_reg_write),
+         .wb_rd(wb_rd), .wb_result_sel(wb_result_sel),
+         .wb_exec_data(wb_exec_data), .wb_pin_data(wb_pin_data),
+-        .wb_ram_data(16'd0), .rf_we(rf_we), .rf_waddr(), .rf_wdata(wb_data)
++        .wb_ram_data(16'd0), .rf_we(rf_we), .rf_waddr(rf_waddr), .rf_wdata(wb_data)
+     );
+     assign wb_valid = wb_stage_valid;
+     assign wb_reg_write = wb_stage_reg_write;
+--- a/src/project.v
++++ b/src/project.v
+@@ -72,6 +72,7 @@
+         .cpu_reset(cpu_reset)
+     );
+ 
++    wire [7:0] pin_out_internal, pin_oe_internal;
+     wire [7:0] pin_drive;
+     wire [7:0] pin_drive_enable;
+     wire main_halted, main_faulted;
+@@ -96,8 +97,8 @@
+ 
+         .pin_in(uio_in),
+         .pin_open_drain(GPIO_OPEN_DRAIN_MASK),
+-        .pin_out(),
+-        .pin_oe(),
++        .pin_out(pin_out_internal),
++        .pin_oe(pin_oe_internal),
+         .pin_drive(pin_drive),
+         .pin_drive_enable(pin_drive_enable),
+ 
+@@ -123,11 +124,13 @@
+     assign uo_out[4] = timing_timeout;
+     assign uo_out[5] = timing_error;
+     assign uo_out[6] = processor_reset;
+-    assign uo_out[7] = 1'b0;
++    assign uo_out[7] = (^{pin_out_internal, pin_oe_internal, wave_level, wave_gpio_owned}) & 1'b0;
+ 
+     assign uio_out = pin_drive;
+     assign uio_oe  = pin_drive_enable;
+ 
++    // Legacy status vectors are retained internally; the wrapper exports
++    // the resolved drive vectors instead.
+     // ena and ui_in[7:3] are intentionally unused.
+ endmodule
+ 
+--- a/src/sampling_engine.v
++++ b/src/sampling_engine.v
+@@ -172,10 +172,13 @@
+     assign fifo_space = ((fifo_count + fifo_push) < FIFO_DEPTH) || fifo_pop;
+     assign cfg_ready = (state == ST_IDLE) && !busy;
+ 
++    // FIFO_DEPTH must be a power of two and PTR_WIDTH its address width.
++    localparam [PTR_WIDTH-1:0] FIFO_LAST_PTR = {PTR_WIDTH{1'b1}};
++
+     function [PTR_WIDTH-1:0] ptr_next;
+         input [PTR_WIDTH-1:0] ptr;
+         begin
+-            if (ptr == FIFO_DEPTH-1)
++            if (ptr == FIFO_LAST_PTR)
+                 ptr_next = {PTR_WIDTH{1'b0}};
+             else
+                 ptr_next = ptr + 1'b1;
+@@ -226,7 +229,7 @@
+         if (msb_first_r)
+             next_shift_value = {shift_reg[14:0], sample_value[0]};
+         else if (bit_count < 5'd16)
+-            next_shift_value[bit_count] = sample_value[0];
++            next_shift_value[bit_count[3:0]] = sample_value[0];
+ 
+         shifted_value = next_shift_value;
+         word_complete = raw_mode_r || (bit_count >= (word_width_r - 1'b1));
+--- a/src/waveform_fifo.v
++++ b/src/waveform_fifo.v
+@@ -41,7 +41,8 @@
+     assign push = wr_valid && wr_ready;
+     assign pop  = rd_valid && rd_ready;
+ 
+-    localparam [PTR_WIDTH-1:0] LAST_PTR = DEPTH - 1;
++    // DEPTH must be a power of two and PTR_WIDTH its address width.
++    localparam [PTR_WIDTH-1:0] LAST_PTR = {PTR_WIDTH{1'b1}};
+ 
+     function [PTR_WIDTH-1:0] increment_ptr;
+         input [PTR_WIDTH-1:0] ptr;

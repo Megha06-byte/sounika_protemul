@@ -307,7 +307,7 @@ module execution (
         .timing_active(main_timing_active),
         .timing_timeout(main_timing_timeout_status),
         .timing_error(main_timing_error),
-        .wave_busy(main_wave_busy), .wave_done(main_wave_done),
+        .wave_busy(), .wave_done(),
         .branch_taken(main_branch_taken), .branch_target(main_branch_target),
 
         .main_gpio_req(main_gpio_req), .main_gpio_op(main_gpio_op),
@@ -400,7 +400,7 @@ module execution (
         .timing_active(helper_timing_active),
         .timing_timeout(helper_timing_timeout_status),
         .timing_error(helper_timing_error),
-        .wave_busy(helper_wave_busy), .wave_done(helper_wave_done),
+        .wave_busy(), .wave_done(),
         .branch_taken(helper_branch_taken), .branch_target(helper_branch_target),
 
         .helper_gpio_req(helper_gpio_req), .helper_gpio_op(helper_gpio_op),

@@ -155,6 +155,7 @@ module processor_helper (
     // Local CALL/RET return-address stack.
     reg [7:0] return_stack [0:7];
     reg [3:0] return_stack_count;
+    wire [2:0] return_stack_top_index = return_stack_count[2:0] - 3'd1;
     wire ex_call = ex_valid && (ex_opcode == `OP_CALL);
     wire ex_ret  = ex_valid && (ex_opcode == `OP_RET);
     wire call_overflow = ex_call && (return_stack_count == 4'd8);
@@ -167,7 +168,7 @@ module processor_helper (
     wire effective_branch_taken = helper_branch_taken || call_redirect || ret_redirect;
     wire [7:0] effective_branch_target =
         call_redirect ? ex_imm8 :
-        ret_redirect ? return_stack[return_stack_count - 1'b1] :
+        ret_redirect ? return_stack[return_stack_top_index] :
         helper_branch_target;
     assign branch_taken = effective_branch_taken;
     assign branch_target = effective_branch_target;

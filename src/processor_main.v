@@ -117,6 +117,7 @@ module processor_main (
 
     wire [15:0] rf_data1, rf_data2;
     wire [2:0] wb_rd;
+    wire [2:0] rf_waddr;
     wire [15:0] wb_data;
     wire wb_valid, wb_reg_write, wb_from_pin, wb_halt;
     wire rf_we;
@@ -124,7 +125,7 @@ module processor_main (
     reg_file u_regfile (
         .clk(clk), .reset(reset), .rs1(dec_rs1), .rs2(dec_rs2),
         .read_data1(rf_data1), .read_data2(rf_data2),
-        .rd(wb_rd), .write_data(wb_data), .reg_write(rf_we)
+        .rd(rf_waddr), .write_data(wb_data), .reg_write(rf_we)
     );
 
     // WB-to-ID bypass.
@@ -154,6 +155,7 @@ module processor_main (
     // Local CALL/RET return-address stack.
     reg [7:0] return_stack [0:7];
     reg [3:0] return_stack_count;
+    wire [2:0] return_stack_top_index = return_stack_count[2:0] - 3'd1;
     wire ex_call = ex_valid && (ex_opcode == `OP_CALL);
     wire ex_ret  = ex_valid && (ex_opcode == `OP_RET);
     wire call_overflow = ex_call && (return_stack_count == 4'd8);
@@ -166,7 +168,7 @@ module processor_main (
     wire effective_branch_taken = main_branch_taken || call_redirect || ret_redirect;
     wire [7:0] effective_branch_target =
         call_redirect ? ex_imm8 :
-        ret_redirect ? return_stack[return_stack_count - 1'b1] :
+        ret_redirect ? return_stack[return_stack_top_index] :
         main_branch_target;
     assign branch_taken = effective_branch_taken;
     assign branch_target = effective_branch_target;
@@ -257,7 +259,7 @@ module processor_main (
         .wb_valid(wb_stage_valid), .wb_reg_write(wb_stage_reg_write),
         .wb_rd(wb_rd), .wb_result_sel(wb_result_sel),
         .wb_exec_data(wb_exec_data), .wb_pin_data(wb_pin_data),
-        .wb_ram_data(16'd0), .rf_we(rf_we), .rf_waddr(), .rf_wdata(wb_data)
+        .wb_ram_data(16'd0), .rf_we(rf_we), .rf_waddr(rf_waddr), .rf_wdata(wb_data)
     );
     assign wb_valid = wb_stage_valid;
     assign wb_reg_write = wb_stage_reg_write;

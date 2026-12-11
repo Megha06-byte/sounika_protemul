@@ -41,7 +41,8 @@ module waveform_fifo #(
     assign push = wr_valid && wr_ready;
     assign pop  = rd_valid && rd_ready;
 
-    localparam [PTR_WIDTH-1:0] LAST_PTR = DEPTH - 1;
+    // DEPTH must be a power of two and PTR_WIDTH its address width.
+    localparam [PTR_WIDTH-1:0] LAST_PTR = {PTR_WIDTH{1'b1}};
 
     function [PTR_WIDTH-1:0] increment_ptr;
         input [PTR_WIDTH-1:0] ptr;

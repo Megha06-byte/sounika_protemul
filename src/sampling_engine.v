@@ -172,10 +172,13 @@ module sampling_engine #(
     assign fifo_space = ((fifo_count + fifo_push) < FIFO_DEPTH) || fifo_pop;
     assign cfg_ready = (state == ST_IDLE) && !busy;
 
+    // FIFO_DEPTH must be a power of two and PTR_WIDTH its address width.
+    localparam [PTR_WIDTH-1:0] FIFO_LAST_PTR = {PTR_WIDTH{1'b1}};
+
     function [PTR_WIDTH-1:0] ptr_next;
         input [PTR_WIDTH-1:0] ptr;
         begin
-            if (ptr == FIFO_DEPTH-1)
+            if (ptr == FIFO_LAST_PTR)
                 ptr_next = {PTR_WIDTH{1'b0}};
             else
                 ptr_next = ptr + 1'b1;
@@ -226,7 +229,7 @@ module sampling_engine #(
         if (msb_first_r)
             next_shift_value = {shift_reg[14:0], sample_value[0]};
         else if (bit_count < 5'd16)
-            next_shift_value[bit_count] = sample_value[0];
+            next_shift_value[bit_count[3:0]] = sample_value[0];
 
         shifted_value = next_shift_value;
         word_complete = raw_mode_r || (bit_count >= (word_width_r - 1'b1));

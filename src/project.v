@@ -72,6 +72,7 @@ module tt_um_protocol_emulator #(
         .cpu_reset(cpu_reset)
     );
 
+    wire [7:0] pin_out_internal, pin_oe_internal;
     wire [7:0] pin_drive;
     wire [7:0] pin_drive_enable;
     wire main_halted, main_faulted;
@@ -96,8 +97,8 @@ module tt_um_protocol_emulator #(
 
         .pin_in(uio_in),
         .pin_open_drain(GPIO_OPEN_DRAIN_MASK),
-        .pin_out(),
-        .pin_oe(),
+        .pin_out(pin_out_internal),
+        .pin_oe(pin_oe_internal),
         .pin_drive(pin_drive),
         .pin_drive_enable(pin_drive_enable),
 
@@ -123,11 +124,13 @@ module tt_um_protocol_emulator #(
     assign uo_out[4] = timing_timeout;
     assign uo_out[5] = timing_error;
     assign uo_out[6] = processor_reset;
-    assign uo_out[7] = 1'b0;
+    assign uo_out[7] = (^{pin_out_internal, pin_oe_internal, wave_level, wave_gpio_owned}) & 1'b0;
 
     assign uio_out = pin_drive;
     assign uio_oe  = pin_drive_enable;
 
+    // Legacy status vectors are retained internally; the wrapper exports
+    // the resolved drive vectors instead.
     // ena and ui_in[7:3] are intentionally unused.
 endmodule
 
