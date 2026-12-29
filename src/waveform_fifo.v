@@ -1,56 +1,79 @@
-// Generic synchronous FIFO for waveform entries.
-// Default entry format: {duration[15:0], value[7:0], mask[7:0]}.
-// Verilog-2001 compatible.
+
+`default_nettype none
+
+// FIFO entry format:
+//
+// [40]    entry_type
+// [39:32] task_id
+// [31:16] duration
+// [15:8]  value
+// [7:0]   mask
+//
+// ENTRY_DATA   : waveform data entry
+// ENTRY_COMMIT : task completion/commit marker
+//
+// For COMMIT entries, duration, value and mask are zero.
 
 module waveform_fifo #(
-    parameter DATA_WIDTH   = 32,
-    parameter DEPTH        = 16,
-    parameter PTR_WIDTH    = 4,
-    parameter COUNT_WIDTH  = 5
+    parameter integer DATA_WIDTH = 41,
+    parameter integer DEPTH = 16,
+    parameter integer PTR_WIDTH =
+        (DEPTH <= 2) ? 1 : $clog2(DEPTH),
+    parameter integer COUNT_WIDTH = $clog2(DEPTH+1)
 ) (
-    input  wire                   clk,
-    input  wire                   rst_n,
+    input wire clk,
+    input wire rst_n,
 
-    // Producer interface. Writes are blocked while wr_lock is asserted.
-    input  wire                   wr_valid,
-    output wire                   wr_ready,
-    input  wire [DATA_WIDTH-1:0]  wr_data,
-    input  wire                   wr_lock,
+    // Write interface
+    input wire wr_valid,
+    output wire wr_ready,
+    input wire [DATA_WIDTH-1:0] wr_data,
 
-    // Consumer interface
-    output wire                   rd_valid,
-    input  wire                   rd_ready,
-    output wire [DATA_WIDTH-1:0]  rd_data,
+    // Read interface
+    output wire rd_valid,
+    input wire rd_ready,
+    output wire [DATA_WIDTH-1:0] rd_data,
 
     output wire [COUNT_WIDTH-1:0] level
 );
 
+    localparam ENTRY_DATA   = 1'b0;
+    localparam ENTRY_COMMIT = 1'b1;
+
+    // Entry field positions
+    localparam TYPE_BIT       = 40;
+    localparam TASK_ID_MSB    = 39;
+    localparam TASK_ID_LSB    = 32;
+    localparam DURATION_MSB   = 31;
+    localparam DURATION_LSB   = 16;
+    localparam VALUE_MSB      = 15;
+    localparam VALUE_LSB      = 8;
+    localparam MASK_MSB       = 7;
+    localparam MASK_LSB       = 0;
+
     reg [DATA_WIDTH-1:0] mem [0:DEPTH-1];
-    reg [PTR_WIDTH-1:0]  wr_ptr;
-    reg [PTR_WIDTH-1:0]  rd_ptr;
+
+    reg [PTR_WIDTH-1:0] wr_ptr;
+    reg [PTR_WIDTH-1:0] rd_ptr;
+
     reg [COUNT_WIDTH-1:0] count;
 
-    wire push;
-    wire pop;
+    wire push = wr_valid && wr_ready;
+    wire pop  = rd_valid && rd_ready;
 
-    assign wr_ready = (count < DEPTH) && !wr_lock;
+    assign wr_ready = (count < DEPTH);
     assign rd_valid = (count != 0);
-    assign rd_data  = mem[rd_ptr];
-    assign level    = count;
 
-    assign push = wr_valid && wr_ready;
-    assign pop  = rd_valid && rd_ready;
+    assign rd_data = mem[rd_ptr];
+    assign level = count;
 
-    // DEPTH must be a power of two and PTR_WIDTH its address width.
-    localparam [PTR_WIDTH-1:0] LAST_PTR = {PTR_WIDTH{1'b1}};
-
-    function [PTR_WIDTH-1:0] increment_ptr;
-        input [PTR_WIDTH-1:0] ptr;
+    function [PTR_WIDTH-1:0] ptr_next;
+        input [PTR_WIDTH-1:0] p;
         begin
-            if (ptr == LAST_PTR)
-                increment_ptr = {PTR_WIDTH{1'b0}};
+            if (p == DEPTH-1)
+                ptr_next = {PTR_WIDTH{1'b0}};
             else
-                increment_ptr = ptr + 1'b1;
+                ptr_next = p + 1'b1;
         end
     endfunction
 
@@ -59,14 +82,16 @@ module waveform_fifo #(
             wr_ptr <= {PTR_WIDTH{1'b0}};
             rd_ptr <= {PTR_WIDTH{1'b0}};
             count  <= {COUNT_WIDTH{1'b0}};
-        end else begin
+        end
+        else begin
+
             if (push) begin
                 mem[wr_ptr] <= wr_data;
-                wr_ptr <= increment_ptr(wr_ptr);
+                wr_ptr <= ptr_next(wr_ptr);
             end
 
             if (pop)
-                rd_ptr <= increment_ptr(rd_ptr);
+                rd_ptr <= ptr_next(rd_ptr);
 
             case ({push, pop})
                 2'b10: count <= count + 1'b1;
@@ -77,3 +102,5 @@ module waveform_fifo #(
     end
 
 endmodule
+
+`default_nettype wire

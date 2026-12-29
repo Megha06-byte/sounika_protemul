@@ -6,21 +6,18 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v \
-    alu.v branch_unit.v control_unit.v ex_wb_reg.v \
-    execution.v execution_stage_helper.v execution_stage_main.v \
-    fetch_stage.v gpio_arbiter.v hazard_unit.v \
-    helper_control_unit.v helper_decoder.v helper_fetch_stage.v \
-    helper_id_ex.v helper_if_id.v helper_instruction_memory.v \
-    helper_register_file.v helper_writeback.v \
-    id_ex_reg.v if_id_reg.v instr_decode.v \
-    instruction_memory.v pin_controller.v \
-    processor_helper.v processor_main.v processor_system.v \
-    program_counter.v reg_file.v \
-    sampling_arbiter.v sampling_engine.v \
-    spi_programmer.v timing_arbiter.v timing_engine.v \
-    waveform_arbiter.v waveform_fifo.v waveform_player.v \
-    waveform_subsystem.v writeback_stage.v
+PROJECT_SOURCES = project.v processor.v \
+    alu.v branch_unit.v control_unit.v \
+    dispatcher.v execution.v ex_wb_reg.v \
+    fetch_stage.v id_ex_reg.v if_id_reg.v \
+    instr_decode.v instruction_memory.v \
+    pin_controller.v program_counter.v \
+    reg_file.v sampling_engine.v \
+    scheduler.v spi_programmer.v \
+    timing_engine.v waveform_fifo.v \
+    waveform_player.v waveform_subsystem.v \
+    waveform_write.v commit_fifo.v \
+    writeback_stage.v
 ifneq ($(GATES),yes)
 
 # RTL simulation:

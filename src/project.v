@@ -1,137 +1,185 @@
-/*
- * Copyright (c) 2024 Your Name
- * SPDX-License-Identifier: Apache-2.0
- *
- * Tiny Tapeout top-level for the dual-processor Protocol Emulator.
- *
- * SPI programmer command bytes (Mode 0, MSB first):
- *   B0 : select main instruction memory
- *   B1 : select helper instruction memory
- *   C0 : clear the selected instruction memory
- *   A5 : write one 16-bit instruction (then send high byte, low byte)
- *   F0 : finish programming and release both processors from reset
- *
- * ui_in[0] = SPI SCK, ui_in[1] = SPI CS_N, ui_in[2] = SPI MOSI
- * uo_out[0] = SPI MISO
- * uo_out[1] = at least one processor halted
- * uo_out[2] = either processor faulted
- * uo_out[3] = shared timing engine busy
- * uo_out[4] = shared timing timeout
- * uo_out[5] = shared timing error
- * uo_out[6] = processor reset active
- * uo_out[7] = reserved
- * uio[7:0] = shared GPIO interface
- */
 
 `default_nettype none
 
+// Tiny Tapeout top-level wrapper for the single-processor Protocol Emulator.
+//
+// Top-level processor module: processor
+//
+// SPI interface:
+//   ui_in[0]  : SPI SCK
+//   ui_in[1]  : SPI CS_N
+//   ui_in[2]  : SPI MOSI
+//   uo_out[0] : SPI MISO
+//
+// GPIO interface:
+//   uio_in    : GPIO input samples
+//   uio_out   : GPIO output drive values
+//   uio_oe    : GPIO output-enable signals
+//
+// Status mapping:
+//   uo_out[1] : processor_busy
+//   uo_out[2] : processor_halted
+//   uo_out[3] : descriptor_error
+//   uo_out[4] : timing_busy
+//   uo_out[5] : timing_timeout
+//   uo_out[6] : sampling_busy
+//   uo_out[7] : waveform_busy
+//
+// Architecture:
+//   - CPU prepares tasks independently of waveform playback.
+//   - Completed waveform tasks are queued using COMMIT markers.
+//   - Playback is serialized, one complete task at a time.
+//   - Commit FIFO tracks task playback order.
+
 module tt_um_protocol_emulator #(
-    parameter [7:0] GPIO_OPEN_DRAIN_MASK = 8'h00
+    parameter [7:0] GPIO_OPEN_DRAIN_MASK = 8'h00,
+
+    // Waveform DATA/COMMIT FIFO capacity.
+    parameter integer WAVE_FIFO_DEPTH = 16,
+
+    // Ordered task-commit queue capacity.
+    // Default matches waveform FIFO capacity.
+    parameter integer WAVE_COMMIT_DEPTH = WAVE_FIFO_DEPTH
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
+
     input  wire [7:0] uio_in,
     output wire [7:0] uio_out,
     output wire [7:0] uio_oe,
+
     input  wire       ena,
     input  wire       clk,
     input  wire       rst_n
 );
 
-    // Main and helper instruction-memory programming buses.
-    wire main_prog_we, main_prog_clear;
-    wire [7:0] main_prog_addr;
-    wire [15:0] main_prog_data;
+    // ------------------------------------------------------------
+    // SPI
+    // ------------------------------------------------------------
 
-    wire helper_prog_we, helper_prog_clear;
-    wire [7:0] helper_prog_addr;
-    wire [15:0] helper_prog_data;
-
-    wire cpu_reset;
     wire spi_miso;
-    wire processor_reset = (~rst_n) | cpu_reset;
 
-    spi_programmer u_spi_programmer (
-        .clk(clk),
-        .reset(~rst_n),
-        .spi_cs_n(ui_in[1]),
-        .spi_sck(ui_in[0]),
-        .spi_mosi(ui_in[2]),
-        .spi_miso(spi_miso),
+    // ------------------------------------------------------------
+    // GPIO / pin controller
+    // ------------------------------------------------------------
 
-        .prog_we(main_prog_we),
-        .prog_addr(main_prog_addr),
-        .prog_data(main_prog_data),
-        .prog_clear(main_prog_clear),
-
-        .helper_prog_we(helper_prog_we),
-        .helper_prog_addr(helper_prog_addr),
-        .helper_prog_data(helper_prog_data),
-        .helper_prog_clear(helper_prog_clear),
-
-        .cpu_reset(cpu_reset)
-    );
-
-    wire [7:0] pin_out_internal, pin_oe_internal;
+    wire [7:0] pin_out;
+    wire [7:0] pin_oe;
     wire [7:0] pin_drive;
     wire [7:0] pin_drive_enable;
-    wire main_halted, main_faulted;
-    wire helper_halted, helper_faulted;
-    wire timing_busy, timing_timeout, timing_error;
-    wire [4:0] wave_level;
-    wire wave_gpio_owned;
 
-    processor_system u_processor_system (
-        .clk(clk),
-        .reset(processor_reset),
+    // ------------------------------------------------------------
+    // Processor status
+    // ------------------------------------------------------------
 
-        .main_prog_we(main_prog_we),
-        .main_prog_addr(main_prog_addr),
-        .main_prog_data(main_prog_data),
-        .main_prog_clear(main_prog_clear),
+    wire processor_busy;
+    wire processor_halted;
+    wire descriptor_error;
 
-        .helper_prog_we(helper_prog_we),
-        .helper_prog_addr(helper_prog_addr),
-        .helper_prog_data(helper_prog_data),
-        .helper_prog_clear(helper_prog_clear),
+    // ------------------------------------------------------------
+    // Timing engine status
+    // ------------------------------------------------------------
 
-        .pin_in(uio_in),
-        .pin_open_drain(GPIO_OPEN_DRAIN_MASK),
-        .pin_out(pin_out_internal),
-        .pin_oe(pin_oe_internal),
-        .pin_drive(pin_drive),
-        .pin_drive_enable(pin_drive_enable),
+    wire timing_busy;
+    wire timing_timeout;
+    wire timing_error;
 
-        .main_halted(main_halted),
-        .main_faulted(main_faulted),
-        .helper_halted(helper_halted),
-        .helper_faulted(helper_faulted),
+    // ------------------------------------------------------------
+    // Sampling engine status
+    // ------------------------------------------------------------
 
-        .timing_busy(timing_busy),
-        .timing_timeout(timing_timeout),
-        .timing_error(timing_error),
+    wire sampling_busy;
+    wire sampling_done;
+    wire sampling_overflow;
+    wire sampling_error;
 
-        .wave_level(wave_level),
-        .wave_gpio_owned(wave_gpio_owned)
+    // ------------------------------------------------------------
+    // Waveform playback / queue status
+    // ------------------------------------------------------------
+
+    wire waveform_busy;
+    wire waveform_done;
+    wire [4:0] waveform_level;
+    wire [7:0] waveform_active_task_id;
+
+    // Task scheduler status
+    wire [3:0] task_queue_occupancy;
+
+    // ena is part of the Tiny Tapeout interface.
+    // The processor core currently has no separate enable input.
+    wire _unused_ena = ena;
+
+    // ------------------------------------------------------------
+    // Processor instance
+    // ------------------------------------------------------------
+
+    processor #(
+        .GPIO_OPEN_DRAIN_MASK (GPIO_OPEN_DRAIN_MASK),
+        .WAVE_FIFO_DEPTH      (WAVE_FIFO_DEPTH),
+        .WAVE_COMMIT_DEPTH    (WAVE_COMMIT_DEPTH)
+    ) u_processor (
+        .clk                     (clk),
+        .reset                   (~rst_n),
+
+        // SPI programmer
+        .spi_cs_n                (ui_in[1]),
+        .spi_sck                 (ui_in[0]),
+        .spi_mosi                (ui_in[2]),
+        .spi_miso                (spi_miso),
+
+        // GPIO
+        .pin_in                  (uio_in),
+        .pin_out                 (pin_out),
+        .pin_oe                  (pin_oe),
+        .pin_drive               (pin_drive),
+        .pin_drive_enable        (pin_drive_enable),
+
+        // Processor status
+        .processor_busy          (processor_busy),
+        .processor_halted        (processor_halted),
+        .descriptor_error        (descriptor_error),
+
+        // Timing engine
+        .timing_busy             (timing_busy),
+        .timing_timeout          (timing_timeout),
+        .timing_error            (timing_error),
+
+        // Sampling engine
+        .sampling_busy           (sampling_busy),
+        .sampling_done           (sampling_done),
+        .sampling_overflow       (sampling_overflow),
+        .sampling_error          (sampling_error),
+
+        // Waveform subsystem
+        .waveform_busy           (waveform_busy),
+        .waveform_done           (waveform_done),
+        .waveform_level          (waveform_level),
+        .waveform_active_task_id (waveform_active_task_id),
+
+        // Task scheduler
+        .task_queue_occupancy    (task_queue_occupancy)
     );
 
-    // Status bit 1 reports that either core has reached HALT.
-    // Fault status is sticky within each processor and ORed here.
-    assign uo_out[0] = spi_miso;
-    assign uo_out[1] = main_halted | helper_halted;
-    assign uo_out[2] = main_faulted | helper_faulted;
-    assign uo_out[3] = timing_busy;
-    assign uo_out[4] = timing_timeout;
-    assign uo_out[5] = timing_error;
-    assign uo_out[6] = processor_reset;
-    assign uo_out[7] = (^{pin_out_internal, pin_oe_internal, wave_level, wave_gpio_owned}) & 1'b0;
+    // ------------------------------------------------------------
+    // Tiny Tapeout output mapping
+    // ------------------------------------------------------------
 
+    // SPI MISO
+    assign uo_out[0] = spi_miso;
+
+    // Processor and peripheral status
+    assign uo_out[1] = processor_busy;
+    assign uo_out[2] = processor_halted;
+    assign uo_out[3] = descriptor_error;
+    assign uo_out[4] = timing_busy;
+    assign uo_out[5] = timing_timeout;
+    assign uo_out[6] = sampling_busy;
+    assign uo_out[7] = waveform_busy;
+
+    // Resolved GPIO drive interface
     assign uio_out = pin_drive;
     assign uio_oe  = pin_drive_enable;
 
-    // Legacy status vectors are retained internally; the wrapper exports
-    // the resolved drive vectors instead.
-    // ena and ui_in[7:3] are intentionally unused.
 endmodule
 
 `default_nettype wire

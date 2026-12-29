@@ -3,11 +3,6 @@ module timing_engine (
     input wire clk,
     input wire reset,
 
-    // Operation request. The timing origin is the rising clock edge on
-    // which start is accepted while state==IDLE. DELAY counts from that
-    // acceptance edge; WAIT begins evaluating the selected condition and
-    // timeout from the same request-acceptance event.
-    input wire start,
     input wire [1:0] timing_op,
 
     // DELAY parameters
@@ -114,9 +109,6 @@ module timing_engine (
 
             case (state)
 
-                // --------------------------------
-                // IDLE
-                // --------------------------------
                 IDLE: begin
 
                     busy <= 1'b0;
@@ -199,12 +191,7 @@ module timing_engine (
 
                 end
 
-                // --------------------------------
-                // DELAY
-                // --------------------------------
-                // A value N completes N clock periods after the request was
-                // accepted in IDLE. The load edge is the timing origin; this
-                // state performs the N subsequent countdown intervals.
+                
                 DELAY: begin
 
                     if (delay_count <= 16'd1) begin
@@ -223,13 +210,7 @@ module timing_engine (
 
                 end
 
-                // --------------------------------
-                // WAIT_PIN
-                // --------------------------------
-                // Condition sampling and optional timeout are relative to
-                // the WAIT request-acceptance edge, not to instruction fetch
-                // or to a previous GPIO operation. Condition wins if it is
-                // observed on the same cycle as timeout expiry.
+                
                 WAIT_PIN: begin
 
                     if (wait_condition_met) begin
@@ -260,9 +241,6 @@ module timing_engine (
 
                 end
 
-                // --------------------------------
-                // Invalid state recovery
-                // --------------------------------
                 default: begin
 
                     state <= IDLE;

@@ -1,3 +1,6 @@
+
+`default_nettype none
+
 module id_ex_reg (
     input wire clk,
     input wire reset,
@@ -9,6 +12,7 @@ module id_ex_reg (
     input wire        dec_valid,
     input wire [7:0]  dec_pc,
     input wire [15:0] dec_instruction,
+    input wire [7:0]  dec_task_id,
 
     // Register indices
     input wire [4:0] dec_opcode,
@@ -41,7 +45,9 @@ module id_ex_reg (
 
     // Branch controls
     input wire [1:0] dec_branch_op,
-    input wire       dec_branch_uses_reg,
+    input wire dec_branch_uses_reg,
+    input wire dec_call,
+    input wire dec_ret,
 
     // Waveform buffer controls
     input wire dec_wave_write,
@@ -55,6 +61,7 @@ module id_ex_reg (
     output reg        ex_valid,
     output reg [7:0]  ex_pc,
     output reg [15:0] ex_instruction,
+    output reg [7:0]  ex_task_id,
 
     output reg [4:0] ex_opcode,
     output reg [2:0] ex_rd,
@@ -80,21 +87,28 @@ module id_ex_reg (
     output reg [1:0] ex_wait_cond,
 
     output reg [1:0] ex_branch_op,
-    output reg       ex_branch_uses_reg,
+    output reg ex_branch_uses_reg,
+    output reg ex_call,
+    output reg ex_ret,
 
-    // Waveform buffer controls to EX
+    // Waveform buffer controls
     output reg ex_wave_write,
     output reg ex_wave_commit,
 
+    // Other controls
     output reg ex_wb_from_pin,
     output reg ex_halt
 );
 
-    always @(posedge clk) begin
-        if (reset || flush) begin
+    always @(posedge clk or posedge reset) begin
+
+        if (reset) begin
+
             ex_valid           <= 1'b0;
+
             ex_pc              <= 8'd0;
             ex_instruction     <= 16'd0;
+            ex_task_id         <= 8'd0;
 
             ex_opcode          <= 5'd0;
             ex_rd              <= 3'd0;
@@ -103,7 +117,7 @@ module id_ex_reg (
 
             ex_operand_a       <= 16'd0;
             ex_operand_b       <= 16'd0;
-            ex_imm8             <= 8'd0;
+            ex_imm8            <= 8'd0;
 
             ex_uses_rs1        <= 1'b0;
             ex_uses_rs2        <= 1'b0;
@@ -121,17 +135,70 @@ module id_ex_reg (
 
             ex_branch_op       <= 2'd0;
             ex_branch_uses_reg <= 1'b0;
+            ex_call            <= 1'b0;
+            ex_ret             <= 1'b0;
 
             ex_wave_write      <= 1'b0;
             ex_wave_commit     <= 1'b0;
 
             ex_wb_from_pin     <= 1'b0;
             ex_halt            <= 1'b0;
+
         end
+
+        else if (flush) begin
+
+            // Flush takes priority over stall.
+            // Invalidate the pipeline entry.
+            ex_valid           <= 1'b0;
+
+            ex_pc              <= 8'd0;
+            ex_instruction     <= 16'd0;
+            ex_task_id         <= 8'd0;
+
+            ex_opcode          <= 5'd0;
+            ex_rd              <= 3'd0;
+            ex_rs1             <= 3'd0;
+            ex_rs2             <= 3'd0;
+
+            ex_operand_a       <= 16'd0;
+            ex_operand_b       <= 16'd0;
+            ex_imm8            <= 8'd0;
+
+            ex_uses_rs1        <= 1'b0;
+            ex_uses_rs2        <= 1'b0;
+            ex_reg_write       <= 1'b0;
+
+            ex_unit_sel        <= 3'd0;
+            ex_alu_op          <= 4'd0;
+
+            ex_pin_op          <= 2'd0;
+            ex_pin_mask        <= 8'd0;
+
+            ex_timing_op       <= 2'd0;
+            ex_pin_index       <= 3'd0;
+            ex_wait_cond       <= 2'd0;
+
+            ex_branch_op       <= 2'd0;
+            ex_branch_uses_reg <= 1'b0;
+            ex_call            <= 1'b0;
+            ex_ret             <= 1'b0;
+
+            ex_wave_write      <= 1'b0;
+            ex_wave_commit     <= 1'b0;
+
+            ex_wb_from_pin     <= 1'b0;
+            ex_halt            <= 1'b0;
+
+        end
+
         else if (!stall) begin
+
             ex_valid           <= dec_valid;
+
             ex_pc              <= dec_pc;
             ex_instruction     <= dec_instruction;
+            ex_task_id         <= dec_task_id;
 
             ex_opcode          <= dec_opcode;
             ex_rd              <= dec_rd;
@@ -140,7 +207,7 @@ module id_ex_reg (
 
             ex_operand_a       <= dec_operand_a;
             ex_operand_b       <= dec_operand_b;
-            ex_imm8             <= dec_imm8;
+            ex_imm8            <= dec_imm8;
 
             ex_uses_rs1        <= dec_uses_rs1;
             ex_uses_rs2        <= dec_uses_rs2;
@@ -158,13 +225,19 @@ module id_ex_reg (
 
             ex_branch_op       <= dec_branch_op;
             ex_branch_uses_reg <= dec_branch_uses_reg;
+            ex_call            <= dec_call;
+            ex_ret             <= dec_ret;
 
             ex_wave_write      <= dec_wave_write;
             ex_wave_commit     <= dec_wave_commit;
 
             ex_wb_from_pin     <= dec_wb_from_pin;
             ex_halt            <= dec_halt;
+
         end
+
     end
 
 endmodule
+
+`default_nettype wire
