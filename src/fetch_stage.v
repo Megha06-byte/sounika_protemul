@@ -109,8 +109,8 @@ module fetch_stage (
     assign fetch_instruction =
         fetch_valid ? response_instruction : 16'h0000;
 
-    always @(posedge clk or posedge reset or posedge prog_clear) begin
-        if (reset || prog_clear) begin
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
             pc                    <= 9'd0;
             task_start_pc         <= 9'd0;
             task_end_pc           <= 10'd0;
@@ -123,6 +123,22 @@ module fetch_stage (
             pending_pc            <= 8'd0;
             response_instruction  <= 16'd0;
         end
+
+        // Synchronous program-clear handling.
+        else if (prog_clear) begin
+            pc                    <= 9'd0;
+            task_start_pc         <= 9'd0;
+            task_end_pc           <= 10'd0;
+            fetch_pc              <= 8'd0;
+            fetch_task_id         <= 8'd0;
+            task_active           <= 1'b0;
+            is_instr_valid        <= 1'b0;
+            read_expected         <= 1'b0;
+            response_valid        <= 1'b0;
+            pending_pc            <= 8'd0;
+            response_instruction  <= 16'd0;
+        end
+
         else begin
 
             // Start a new task.
@@ -154,7 +170,6 @@ module fetch_stage (
                 response_valid  <= 1'b0;
                 is_instr_valid  <= 1'b0;
 
-                // Redirect only to a valid address in this task.
                 if (branch_target_in_task)
                     pc <= {1'b0, branch_target};
                 else
@@ -171,8 +186,6 @@ module fetch_stage (
                     response_valid <= 1'b0;
 
                 // Capture the response to the previous read.
-                // Capture takes priority over consumption, allowing
-                // simultaneous consume and refill.
                 if (read_expected && imem_valid) begin
                     response_valid       <= 1'b1;
                     response_instruction <= instr_out;
