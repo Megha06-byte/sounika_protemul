@@ -1,4 +1,3 @@
-
 module reg_file (
     input wire clk,
     input wire reset,
@@ -10,6 +9,10 @@ module reg_file (
     // Read port 2
     input wire [2:0] rs2,
     output reg [15:0] read_data2,
+
+    // Read port 3
+    input wire [2:0] rs3,
+    output reg [15:0] read_data3,
 
     // Write port
     input wire [2:0] rd,
@@ -31,10 +34,11 @@ module reg_file (
         end
     end
 
-    // Asynchronous read ports
+    // Three asynchronous read ports
     always @(*) begin
         read_data1 = registers[rs1];
         read_data2 = registers[rs2];
+        read_data3 = registers[rs3];
     end
 
 endmodule

@@ -14,6 +14,7 @@ module dispatcher (
     output wire        head_ready,
 
     input  wire [31:0] head_deadline,
+    input wire [31:0] head_start_time,
     input  wire [7:0]  head_task_id,
     input  wire [7:0]  head_start_addr,
     input  wire [8:0]  head_program_length,
@@ -31,6 +32,7 @@ module dispatcher (
     output wire        start_valid,
     output wire [31:0] start_deadline,
     output wire [7:0]  start_task_id,
+    output wire [31:0] start_start_time,
     output wire [7:0]  start_pc,
     output wire [8:0]  start_program_length
 
@@ -48,6 +50,7 @@ module dispatcher (
 
     // Forward the selected task descriptor.
     assign start_deadline       = head_deadline;
+    assign start_start_time = head_start_time;
     assign start_task_id        = head_task_id;
     assign start_pc             = head_start_addr;
     assign start_program_length = head_program_length;

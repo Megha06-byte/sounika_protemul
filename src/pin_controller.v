@@ -11,6 +11,8 @@ module pin_controller (
     // Normal processor instruction interface
     input wire [1:0] pin_op,
     input wire [7:0] pin_mask,
+    // Active waveform-player ownership; player writes always take priority.
+    input wire [7:0] gpio_busy_mask,
     input wire [7:0] write_data,
 
     // Waveform player interface
@@ -69,7 +71,7 @@ module pin_controller (
     // updated by the waveform player.
     wire [7:0] cpu_write_mask =
         (pin_op == PIN_WRITE) ?
-        (pin_mask & ~wave_write_mask) : 8'b0;
+        (pin_mask & ~wave_write_mask & ~gpio_busy_mask) : 8'b0;
 
     wire [7:0] combined_write_mask =
         wave_write_mask | cpu_write_mask;
@@ -100,9 +102,10 @@ module pin_controller (
             // Output-enable configuration is independent
             // of output-value arbitration.
             if (pin_op == PIN_SET_OE) begin
+                // Never let a direct CPU operation alter a player-owned pin.
                 pin_oe <=
-                    (pin_oe & ~pin_mask) |
-                    (write_data & pin_mask);
+                    (pin_oe & ~(pin_mask & ~gpio_busy_mask)) |
+                    (write_data & pin_mask & ~gpio_busy_mask);
             end
         end
     end

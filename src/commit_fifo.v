@@ -1,4 +1,3 @@
-
 `default_nettype none
 
 module commit_fifo #(
@@ -11,20 +10,23 @@ module commit_fifo #(
     input wire clk,
     input wire rst,
 
-    // Waveform FIFO write-side handshake
+    // Waveform FIFO write-side handshake.
     input wire [40:0] fifo_data,
     input wire        fifo_valid,
     input wire        fifo_ready,
 
-    // Waveform FIFO read-side head
-    input wire [40:0] waveform_head_data,
-    input wire        waveform_head_valid,
+    // Metadata captured when a COMMIT marker enters the shared FIFO.
+    input wire [31:0] commit_start_time,
+    input wire [7:0]  commit_pin_mask,
 
-    // Asserted once when a complete task finishes playback
-    input wire playback_done,
+    // Pin dispatcher signals that the complete task, including its
+    // COMMIT marker, has been accepted by a player FIFO.
+    input wire dispatch_done,
 
-    // Playback eligibility
-    output wire playback_enable,
+    // Head metadata consumed by pin_dispatcher.
+    output wire [TASK_ID_WIDTH-1:0] head_task_id,
+    output wire [31:0] head_start_time,
+    output wire [7:0]  head_pin_mask,
 
     output wire commit_full,
     output wire commit_empty
@@ -33,6 +35,8 @@ module commit_fifo #(
     localparam ENTRY_COMMIT = 1'b1;
 
     reg [TASK_ID_WIDTH-1:0] mem [0:DEPTH-1];
+    reg [31:0] start_time_mem [0:DEPTH-1];
+    reg [7:0] pin_mask_mem [0:DEPTH-1];
 
     reg [PTR_WIDTH-1:0] wr_ptr;
     reg [PTR_WIDTH-1:0] rd_ptr;
@@ -43,22 +47,20 @@ module commit_fifo #(
         fifo_ready &&
         (fifo_data[40] == ENTRY_COMMIT);
 
-    wire commit_pop = playback_done && !commit_empty;
+    wire commit_pop = dispatch_done && !commit_empty;
 
     assign commit_full  = (count == DEPTH);
     assign commit_empty = (count == 0);
 
-    // The waveform FIFO and commit FIFO preserve task order.
-    assign playback_enable =
-        waveform_head_valid &&
-        !commit_empty &&
-        (waveform_head_data[39:32] == mem[rd_ptr]);
+    assign head_task_id    = mem[rd_ptr];
+    assign head_start_time = start_time_mem[rd_ptr];
+    assign head_pin_mask   = pin_mask_mem[rd_ptr];
 
     function [PTR_WIDTH-1:0] ptr_next;
         input [PTR_WIDTH-1:0] ptr;
         begin
             if (ptr == DEPTH-1)
-                ptr_next = 0;
+                ptr_next = {PTR_WIDTH{1'b0}};
             else
                 ptr_next = ptr + 1'b1;
         end
@@ -66,15 +68,16 @@ module commit_fifo #(
 
     always @(posedge clk) begin
         if (rst) begin
-            wr_ptr <= 0;
-            rd_ptr <= 0;
-            count  <= 0;
+            wr_ptr <= {PTR_WIDTH{1'b0}};
+            rd_ptr <= {PTR_WIDTH{1'b0}};
+            count  <= {COUNT_WIDTH{1'b0}};
         end
         else begin
-
             if (commit_push) begin
-                mem[wr_ptr] <= fifo_data[39:32];
-                wr_ptr <= ptr_next(wr_ptr);
+                mem[wr_ptr]            <= fifo_data[39:32];
+                start_time_mem[wr_ptr] <= commit_start_time;
+                pin_mask_mem[wr_ptr]   <= commit_pin_mask;
+                wr_ptr                 <= ptr_next(wr_ptr);
             end
 
             if (commit_pop)

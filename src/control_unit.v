@@ -17,14 +17,18 @@ module control_unit (
     // ------------------------------------------
     input wire [2:0] id_rs1,
     input wire [2:0] id_rs2,
+    input wire [2:0] id_rs3,
     input wire       id_uses_rs1,
     input wire       id_uses_rs2,
+    input wire       id_uses_rs3,
 
     // ------------------------------------------
     // EX stage source and destination registers
     // ------------------------------------------
     input wire [2:0] ex_rs1,
     input wire [2:0] ex_rs2,
+    input wire [2:0] ex_rs3,
+    input wire       ex_uses_rs3,
     input wire [2:0] ex_rd,
     input wire       ex_reg_write,
     input wire       ex_busy,
@@ -64,7 +68,8 @@ module control_unit (
     // EX operand forwarding controls
     // ------------------------------------------
     output reg [1:0] forward_a,
-    output reg [1:0] forward_b
+    output reg [1:0] forward_b,
+    output reg [1:0] forward_c
 );
 
     // ==========================================
@@ -73,6 +78,7 @@ module control_unit (
 
     wire hazard_rs1;
     wire hazard_rs2;
+    wire hazard_rs3;
     wire data_hazard;
 
     assign hazard_rs1 =
@@ -89,7 +95,14 @@ module control_unit (
         ex_reg_write &&
         (id_rs2 == ex_rd);
 
-    assign data_hazard = hazard_rs1 || hazard_rs2;
+    assign hazard_rs3 =
+        id_valid &&
+        id_uses_rs3 &&
+        ex_valid &&
+        ex_reg_write &&
+        (id_rs3 == ex_rd);
+
+    assign data_hazard = hazard_rs1 || hazard_rs2 || hazard_rs3;
 
 
     // ==========================================
@@ -102,6 +115,7 @@ module control_unit (
     always @(*) begin
         forward_a = 2'b00;
         forward_b = 2'b00;
+        forward_c = 2'b00;
 
         if (wb_valid && wb_reg_write) begin
 
@@ -110,6 +124,9 @@ module control_unit (
 
             if (wb_rd == ex_rs2)
                 forward_b = 2'b10;
+
+            if (ex_uses_rs3 && (wb_rd == ex_rs3))
+                forward_c = 2'b10;
 
         end
     end

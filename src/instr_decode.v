@@ -1,4 +1,3 @@
-
 `include "defines.vh"
 
 `default_nettype none
@@ -16,6 +15,7 @@ module instr_decode (
     output reg         [2:0]  rd,
     output reg         [2:0]  rs1,
     output reg         [2:0]  rs2,
+    output reg         [2:0]  rs3,
     output reg         [7:0]  imm8,
 
     // Instruction status
@@ -26,6 +26,7 @@ module instr_decode (
     // Register file controls
     output reg                uses_rs1,
     output reg                uses_rs2,
+    output reg                uses_rs3,
     output reg                reg_write,
 
     // Execution unit selection
@@ -70,6 +71,7 @@ module instr_decode (
         rd              = 3'b000;
         rs1             = 3'b000;
         rs2             = 3'b000;
+        rs3             = 3'b000;
         imm8            = 8'b0;
 
         valid           = 1'b0;
@@ -78,6 +80,7 @@ module instr_decode (
 
         uses_rs1        = 1'b0;
         uses_rs2        = 1'b0;
+        uses_rs3        = 1'b0;
         reg_write       = 1'b0;
 
         unit_sel        = `UNIT_NONE;
@@ -302,13 +305,15 @@ module instr_decode (
                 // ============================================
 
                 `OP_WAVE_WRITE: begin
-                    rs1 = instr[7:5];
-                    rs2 = instr[4:2];
+                    rs3 = instr[10:8];  // GPIO mask register
+                    rs1 = instr[7:5];   // GPIO value register
+                    rs2 = instr[4:2];   // Duration register
 
                     uses_rs1 = 1'b1;
                     uses_rs2 = 1'b1;
+                    uses_rs3 = 1'b1;
 
-                    unit_sel  = `UNIT_WAVE;
+                    unit_sel   = `UNIT_WAVE;
                     wave_write = 1'b1;
                 end
 
@@ -376,10 +381,12 @@ module instr_decode (
                 rd              = 3'b000;
                 rs1             = 3'b000;
                 rs2             = 3'b000;
+                rs3             = 3'b000;
                 imm8            = 8'b0;
 
                 uses_rs1        = 1'b0;
                 uses_rs2        = 1'b0;
+                uses_rs3        = 1'b0;
                 reg_write       = 1'b0;
 
                 unit_sel        = `UNIT_NONE;
@@ -409,4 +416,3 @@ module instr_decode (
 endmodule
 
 `default_nettype wire
-

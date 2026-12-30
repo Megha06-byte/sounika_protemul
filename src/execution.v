@@ -4,6 +4,7 @@
 module execution (
     input  wire        clk,
     input  wire        reset,
+    input  wire        task_start,
     input  wire        pin_reset,
 
     // Current instruction held in the ID/EX pipeline register.
@@ -25,6 +26,7 @@ module execution (
     input  wire [7:0]  ex_task_id,
     input  wire [15:0] operand_a,
     input  wire [15:0] operand_b,
+    input  wire [15:0] operand_c,
     input  wire [7:0]  imm8,
 
     // Physical GPIO interface.
@@ -32,6 +34,9 @@ module execution (
     output wire [7:0]  pin_drive,
     output wire [7:0]  pin_drive_enable,
     input  wire [7:0]  pin_open_drain,
+
+    // GPIOs currently reserved by active waveform players.
+    input  wire [7:0]  gpio_busy_mask,
 
     // Waveform-player GPIO writes (from waveform_player).
     input  wire        wave_gpio_write,
@@ -43,6 +48,9 @@ module execution (
     output wire        wave_fifo_valid,
     input  wire        wave_fifo_ready,
     output wire [40:0] wave_fifo_data,
+
+    // OR of all GPIO pins used by the currently executing task.
+    output wire [7:0] task_pin_mask,
 
     // Retained for top-level compatibility. In-band COMMIT markers
     // make the old external commit channel obsolete; these are tied low.
@@ -85,11 +93,15 @@ module execution (
     input  wire        id_valid,
     input  wire [2:0]  id_rs1,
     input  wire [2:0]  id_rs2,
+    input  wire [2:0]  id_rs3,
     input  wire        id_uses_rs1,
     input  wire        id_uses_rs2,
+    input  wire        id_uses_rs3,
 
     input  wire [2:0]  ex_rs1,
     input  wire [2:0]  ex_rs2,
+    input  wire [2:0]  ex_rs3,
+    input  wire        ex_uses_rs3,
     input  wire [2:0]  ex_rd,
     input  wire        ex_reg_write,
 
@@ -112,6 +124,7 @@ module execution (
 
     output wire [1:0]  forward_a,
     output wire [1:0]  forward_b,
+    output wire [1:0]  forward_c,
 
     // Downstream EX/WB acceptance.
     input  wire        mem_ready
@@ -138,8 +151,19 @@ module execution (
     wire timing_stall;
     wire wave_stall;
     wire sampling_stall;
+    wire cpu_pin_stall;
 
-    assign ex_stall = ex_valid && (timing_stall || wave_stall || sampling_stall || !mem_ready);
+    // Player reservations have priority over direct CPU GPIO mutations.
+    // Reads are non-mutating and remain legal while a player owns a pin.
+    assign cpu_pin_stall =
+        ex_valid &&
+        (unit_sel == UNIT_PIN) &&
+        ((pin_op == `PIN_WRITE) || (pin_op == `PIN_SET_OE)) &&
+        (|(pin_mask & gpio_busy_mask));
+
+    assign ex_stall = ex_valid &&
+        (timing_stall || wave_stall || sampling_stall ||
+         cpu_pin_stall || !mem_ready);
 
     assign ex_ready  = !ex_valid || ex_fire; //ex empty or ready to move out on next clk cycle
 
@@ -209,6 +233,7 @@ module execution (
         .pin_in           (pin_in),
         .pin_op           (gpio_pin_op),
         .pin_mask         (pin_mask),
+        .gpio_busy_mask   (gpio_busy_mask),
         .write_data       (operand_a[7:0]),
         .wave_gpio_write  (wave_gpio_write),
         .wave_gpio_mask   (wave_gpio_mask),
@@ -298,6 +323,85 @@ module execution (
 
 
     // ------------------------------------------------------------
+    // TASK-LEVEL GPIO MASK ACCUMULATOR.
+    //
+    // task_start is the explicit task-lifecycle event from the dispatcher.
+    // reset handles system/module reset; task_start starts a fresh mask.
+    // Only instructions that actually leave EX contribute to the mask.
+    // ------------------------------------------------------------
+
+    reg [7:0] task_pin_mask_reg;
+    reg [7:0] instruction_pin_mask;
+
+    always @(*) begin
+        instruction_pin_mask = 8'h00;
+
+        // Direct GPIO instructions use the decoder-provided mask.
+        if (unit_sel == UNIT_PIN)
+            instruction_pin_mask = pin_mask;
+
+        // WAVE_WRITE carries its GPIO mask in source register 3.
+        else if ((unit_sel == UNIT_WAVE) && wave_write)
+            instruction_pin_mask = operand_c[7:0];
+
+        // WAIT_PIN reserves the GPIO it observes.
+        else if ((unit_sel == UNIT_TIMING) &&
+                 (timing_op == `TIMING_WAIT_PIN))
+            instruction_pin_mask = (8'b00000001 << pin_index);
+
+        // Sampling configuration also claims the pins it samples.
+        else if ((unit_sel == UNIT_SAMPLE) &&
+                 (sample_opcode == `OP_SAMPLE_CFG)) begin
+            case (imm8)
+                `SAMPLE_CFG_CAPTURE:
+                    instruction_pin_mask =
+                        operand_a[7:0] |
+                        (8'b00000001 << operand_a[10:8]);
+
+                `SAMPLE_CFG_TRIGGER: begin
+                    if (operand_a[15])
+                        instruction_pin_mask =
+                            instruction_pin_mask |
+                            (8'b00000001 << operand_a[14:12]);
+                    if (operand_a[10])
+                        instruction_pin_mask =
+                            instruction_pin_mask |
+                            (8'b00000001 << operand_a[9:7]);
+                end
+
+                `SAMPLE_CFG_STOP: begin
+                    if (operand_a[15])
+                        instruction_pin_mask =
+                            instruction_pin_mask |
+                            (8'b00000001 << operand_a[14:12]);
+                    if (operand_a[10])
+                        instruction_pin_mask =
+                            instruction_pin_mask |
+                            (8'b00000001 << operand_a[9:7]);
+                end
+
+                `SAMPLE_CFG_CLOCK:
+                    if (operand_a[15])
+                        instruction_pin_mask =
+                            (8'b00000001 << operand_a[14:12]);
+
+                default:
+                    instruction_pin_mask = 8'h00;
+            endcase
+        end
+    end
+
+    always @(posedge clk) begin
+        if (reset || task_start)
+            task_pin_mask_reg <= 8'h00;
+        else if (ex_fire)
+            task_pin_mask_reg <= task_pin_mask_reg |
+                                 instruction_pin_mask;
+    end
+
+    assign task_pin_mask = task_pin_mask_reg;
+
+    // ------------------------------------------------------------
     // WAVEFORM WRITER.
     //
     // waveform_write creates:
@@ -344,7 +448,7 @@ module execution (
         .write_task_id  (ex_task_id),
         .write_duration (operand_b),
         .write_value    (operand_a[7:0]),
-        .write_mask     (8'hFF),
+        .write_mask     (operand_c[7:0]),
 
         .fifo_wr_valid  (wave_fifo_valid),
         .fifo_wr_ready  (wave_fifo_ready),
@@ -786,11 +890,15 @@ module execution (
 
         .id_rs1       (id_rs1),
         .id_rs2       (id_rs2),
+        .id_rs3       (id_rs3),
         .id_uses_rs1  (id_uses_rs1),
         .id_uses_rs2  (id_uses_rs2),
+        .id_uses_rs3  (id_uses_rs3),
 
         .ex_rs1       (ex_rs1),
         .ex_rs2       (ex_rs2),
+        .ex_rs3       (ex_rs3),
+        .ex_uses_rs3  (ex_uses_rs3),
         .ex_rd        (ex_rd),
         .ex_reg_write (ex_reg_write),
         .ex_busy      (execution_busy),
@@ -814,14 +922,12 @@ module execution (
         .fetch_enable (fetch_enable),
 
         .forward_a    (forward_a),
-        .forward_b    (forward_b)
+        .forward_b    (forward_b),
+        .forward_c    (forward_c)
     );
 
 endmodule
 
 `default_nettype wire
     
-
-
-
 

@@ -6,16 +6,17 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v processor.v \
+PROJECT_SOURCES = project.v \
+    processor.v \
     alu.v branch_unit.v control_unit.v \
     dispatcher.v execution.v ex_wb_reg.v \
     fetch_stage.v id_ex_reg.v if_id_reg.v \
     instr_decode.v instruction_memory.v \
-    pin_controller.v program_counter.v \
-    reg_file.v sampling_engine.v \
-    scheduler.v spi_programmer.v \
-    timing_engine.v waveform_fifo.v \
-    waveform_player.v waveform_subsystem.v \
+    pin_controller.v pin_dispatcher.v gpio_manager.v \
+    player.v global_clock.v \
+    program_counter.v reg_file.v \
+    sampling_engine.v scheduler.v spi_programmer.v \
+    timing_engine.v waveform_fifo.v waveform_subsystem.v \
     waveform_write.v commit_fifo.v \
     writeback_stage.v
 ifneq ($(GATES),yes)

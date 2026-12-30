@@ -1,118 +1,118 @@
-
 `default_nettype none
 
+// Four independent waveform players. This block deliberately does NOT
+// instantiate pin_controller: execution.v owns the single physical GPIO
+// controller. Player writes are combined here and returned to execution.v.
 module waveform_subsystem #(
-    parameter integer FIFO_DEPTH = 16,
-    parameter integer FIFO_PTR_WIDTH =
-        (FIFO_DEPTH <= 2) ? 1 : $clog2(FIFO_DEPTH),
-    parameter integer FIFO_COUNT_WIDTH = $clog2(FIFO_DEPTH + 1),
-    parameter integer COMMIT_DEPTH = 8
-)(
+    parameter integer NUM_PLAYERS = 4,
+    parameter integer NUM_PINS = 8,
+    parameter integer TASK_ID_WIDTH = 8,
+    parameter integer DATA_WIDTH = 41,
+    parameter integer PLAYER_FIFO_DEPTH = 512,
+    parameter integer PLAYER_FIFO_PTR_WIDTH =
+        (PLAYER_FIFO_DEPTH <= 2) ? 1 : $clog2(PLAYER_FIFO_DEPTH),
+    parameter integer PLAYER_FIFO_COUNT_WIDTH = $clog2(PLAYER_FIFO_DEPTH + 1)
+) (
     input wire clk,
-    input wire reset,
+    input wire rst,
+    input wire [31:0] current_timestamp,
 
-    // From waveform_write
-    input wire        wave_wr_valid,
-    output wire       wave_wr_ready,
-    input wire [40:0] wave_wr_data,
+    input wire [NUM_PLAYERS-1:0] player_task_start_valid,
+    input wire [TASK_ID_WIDTH-1:0] player_task_id,
+    input wire [31:0] player_task_start_time,
+    input wire [NUM_PINS-1:0] player_task_pin_mask,
 
-    // Playback status
-    output wire wave_busy,
-    output wire wave_done,
-    output wire [7:0] wave_active_task_id,
-    output wire [FIFO_COUNT_WIDTH-1:0] wave_level,
+    input wire [NUM_PLAYERS-1:0] player_fifo_wr_valid,
+    output wire [NUM_PLAYERS-1:0] player_fifo_wr_ready,
+    input wire [DATA_WIDTH-1:0] player_fifo_wr_data,
 
-    // GPIO
+    output wire [NUM_PLAYERS-1:0] player_available,
+    output wire [NUM_PLAYERS-1:0] player_busy,
+    output wire [NUM_PLAYERS-1:0] player_done,
+    output wire [NUM_PLAYERS-1:0] player_protocol_error,
+    output wire [NUM_PLAYERS*NUM_PINS-1:0] player_gpio_active,
+    output wire [NUM_PLAYERS*PLAYER_FIFO_COUNT_WIDTH-1:0] player_fifo_level,
+
+    input wire [NUM_PINS-1:0] request_pin_mask,
+    output wire request_available,
+    output wire [NUM_PINS-1:0] gpio_busy_mask,
+    output wire [NUM_PINS-1:0] gpio_free_mask,
+
+    // Combined waveform write port to the one pin_controller in execution.v.
     output wire wave_gpio_write,
-    output wire [7:0] wave_gpio_mask,
-    output wire [7:0] wave_gpio_value
+    output wire [NUM_PINS-1:0] wave_gpio_mask,
+    output wire [NUM_PINS-1:0] wave_gpio_value,
+    output wire subsystem_protocol_error
 );
+    wire [NUM_PLAYERS-1:0] player_gpio_write;
+    wire [NUM_PINS-1:0] player_gpio_mask [0:NUM_PLAYERS-1];
+    wire [NUM_PINS-1:0] player_gpio_value [0:NUM_PLAYERS-1];
+    wire [NUM_PINS-1:0] gpio_active_internal [0:NUM_PLAYERS-1];
+    wire [PLAYER_FIFO_COUNT_WIDTH-1:0] fifo_level_internal [0:NUM_PLAYERS-1];
 
-    // Waveform FIFO read-side signals
-    wire data_valid;
-    wire data_ready;
-    wire [40:0] data_head;
+    genvar p;
+    generate
+        for (p = 0; p < NUM_PLAYERS; p = p + 1) begin : GEN_PLAYERS
+            player #(
+                .NUM_PINS(NUM_PINS),
+                .TASK_ID_WIDTH(TASK_ID_WIDTH),
+                .DATA_WIDTH(DATA_WIDTH),
+                .FIFO_DEPTH(PLAYER_FIFO_DEPTH),
+                .PTR_WIDTH(PLAYER_FIFO_PTR_WIDTH),
+                .COUNT_WIDTH(PLAYER_FIFO_COUNT_WIDTH)
+            ) u_player (
+                .clk(clk), .rst(rst),
+                .task_start_valid(player_task_start_valid[p]),
+                .task_id(player_task_id),
+                .task_start_time(player_task_start_time),
+                .task_pin_mask(player_task_pin_mask),
+                .current_timestamp(current_timestamp),
+                .fifo_wr_valid(player_fifo_wr_valid[p]),
+                .fifo_wr_ready(player_fifo_wr_ready[p]),
+                .fifo_wr_data(player_fifo_wr_data),
+                .player_available(player_available[p]),
+                .busy(player_busy[p]),
+                .gpio_active(gpio_active_internal[p]),
+                .gpio_write(player_gpio_write[p]),
+                .gpio_mask(player_gpio_mask[p]),
+                .gpio_value(player_gpio_value[p]),
+                .task_done(player_done[p]),
+                .protocol_error(player_protocol_error[p]),
+                .fifo_level(fifo_level_internal[p])
+            );
+            assign player_gpio_active[p*NUM_PINS +: NUM_PINS] = gpio_active_internal[p];
+            assign player_fifo_level[p*PLAYER_FIFO_COUNT_WIDTH +: PLAYER_FIFO_COUNT_WIDTH] = fifo_level_internal[p];
+        end
+    endgenerate
 
-    // Commit FIFO signals
-    wire playback_enable;
-    wire commit_full;
-    wire commit_empty;
-
-    // ------------------------------------------------
-    // Waveform FIFO
-    // ------------------------------------------------
-
-    waveform_fifo #(
-        .DATA_WIDTH(41),
-        .DEPTH(FIFO_DEPTH),
-        .PTR_WIDTH(FIFO_PTR_WIDTH),
-        .COUNT_WIDTH(FIFO_COUNT_WIDTH)
-    ) u_data_fifo (
-        .clk(clk),
-        .rst_n(~reset),
-
-        .wr_valid(wave_wr_valid),
-        .wr_ready(wave_wr_ready),
-        .wr_data(wave_wr_data),
-
-        .rd_valid(data_valid),
-        .rd_ready(data_ready),
-        .rd_data(data_head),
-
-        .level(wave_level)
+    gpio_manager #(.NUM_PLAYERS(NUM_PLAYERS), .NUM_PINS(NUM_PINS)) u_gpio_manager (
+        .player_gpio_masks(player_gpio_active),
+        .gpio_busy_mask(gpio_busy_mask),
+        .gpio_free_mask(gpio_free_mask),
+        .request_pin_mask(request_pin_mask),
+        .request_available(request_available)
     );
 
-    // ------------------------------------------------
-    // Commit FIFO
-    // ------------------------------------------------
-
-    commit_fifo #(
-        .TASK_ID_WIDTH(8),
-        .DEPTH(COMMIT_DEPTH)
-    ) u_commit_fifo (
-        .clk(clk),
-        .rst(reset),
-
-        // Observe actual waveform FIFO writes
-        .fifo_data(wave_wr_data),
-        .fifo_valid(wave_wr_valid),
-        .fifo_ready(wave_wr_ready),
-
-        // Observe waveform FIFO head
-        .waveform_head_data(data_head),
-        .waveform_head_valid(data_valid),
-
-        .playback_done(wave_done),
-
-        .playback_enable(playback_enable),
-
-        .commit_full(commit_full),
-        .commit_empty(commit_empty)
-    );
-
-    // ------------------------------------------------
-    // Waveform Player
-    // ------------------------------------------------
-
-    waveform_player u_player (
-        .clk(clk),
-        .rst_n(~reset),
-
-        .fifo_valid(data_valid),
-        .fifo_ready(data_ready),
-        .fifo_data(data_head),
-
-        .playback_enable(playback_enable),
-
-        .gpio_write(wave_gpio_write),
-        .gpio_mask(wave_gpio_mask),
-        .gpio_value(wave_gpio_value),
-
-        .busy(wave_busy),
-        .done(wave_done),
-        .active_task_id(wave_active_task_id)
-    );
-
+    reg [NUM_PINS-1:0] mask_accum;
+    reg [NUM_PINS-1:0] value_accum;
+    reg write_accum;
+    integer k;
+    always @* begin
+        mask_accum = {NUM_PINS{1'b0}};
+        value_accum = {NUM_PINS{1'b0}};
+        write_accum = 1'b0;
+        for (k = 0; k < NUM_PLAYERS; k = k + 1) begin
+            if (player_gpio_write[k]) begin
+                write_accum = 1'b1;
+                mask_accum = mask_accum | player_gpio_mask[k];
+                value_accum = value_accum | (player_gpio_value[k] & player_gpio_mask[k]);
+            end
+        end
+    end
+    assign wave_gpio_write = write_accum;
+    assign wave_gpio_mask = mask_accum;
+    assign wave_gpio_value = value_accum;
+    assign subsystem_protocol_error = |player_protocol_error;
 endmodule
 
 `default_nettype wire

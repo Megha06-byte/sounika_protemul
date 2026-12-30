@@ -20,6 +20,7 @@ module spi_programmer (
     input  wire        task_ready,
     output wire        task_valid,
     output reg  [31:0] task_deadline,
+    output reg  [31:0] task_start_time,
     output reg  [7:0]  task_id,
     output reg  [7:0]  task_start_addr,
     output reg  [8:0]  task_program_length,
@@ -95,6 +96,7 @@ module spi_programmer (
     // Byte 1: start address
     // Byte 2-3: program length (16-bit, must fit in 9 bits)
     // Byte 4-7: relative deadline budget
+    // Byte 8-11: requested absolute start time
     // --------------------------------------------------------
 
     reg [3:0]  descriptor_byte_count;
@@ -102,6 +104,7 @@ module spi_programmer (
     reg [7:0]  desc_start_addr;
     reg [15:0] desc_program_length;
     reg [31:0] desc_deadline_budget;
+    reg [31:0] desc_start_time;
 
     reg descriptor_loaded;
     reg task_pending;
@@ -132,6 +135,8 @@ module spi_programmer (
             desc_program_length   <= 16'd0;
             
             desc_deadline_budget  <= 32'd0;
+            desc_start_time <= 32'd0;
+            task_start_time <= 32'd0;
             
 
             descriptor_loaded     <= 1'b0;
@@ -224,6 +229,8 @@ module spi_programmer (
                                             current_timestamp +
                                             desc_deadline_budget;
 
+                                        task_start_time <= desc_start_time;
+
                                         task_pending <= 1'b1;
                                         descriptor_loaded <= 1'b0;
                                     end else begin
@@ -283,24 +290,33 @@ module spi_programmer (
                                 4'd6:
                                     desc_deadline_budget[15:8] <= received_byte;
 
-                                4'd7: begin
+                                4'd7:
                                     desc_deadline_budget[7:0] <= received_byte;
 
-                                    // Length must be 1..256, and the
-                                    // program must fit in 256 IMEM words.
+                                4'd8:
+                                    desc_start_time[31:24] <= received_byte;
+
+                                4'd9:
+                                    desc_start_time[23:16] <= received_byte;
+
+                                4'd10:
+                                    desc_start_time[15:8] <= received_byte;
+
+                                4'd11: begin
+                                    desc_start_time[7:0] <= received_byte;
+
                                     if ((desc_program_length[15:9] == 0) &&
                                         (desc_program_length[8:0] != 0) &&
                                         ({1'b0, desc_start_addr} +
-                                         {1'b0, desc_program_length[8:0]}
-                                         <= 9'd256)) begin
+                                        {1'b0, desc_program_length[8:0]} <= 9'd256)) begin
 
                                         descriptor_loaded <= 1'b1;
+
                                     end else begin
                                         descriptor_error <= 1'b1;
                                         descriptor_loaded <= 1'b0;
                                     end
 
-                                    descriptor_byte_count <= 4'd0;
                                     state <= STATE_CMD;
                                 end
 
@@ -312,9 +328,10 @@ module spi_programmer (
 
                             endcase
 
-                            if (descriptor_byte_count != 4'd9)
-                                descriptor_byte_count <=
-                                    descriptor_byte_count + 1'b1;
+                            if (descriptor_byte_count == 4'd11)
+                                descriptor_byte_count <= 4'd0;
+                            else
+                                descriptor_byte_count <= descriptor_byte_count + 1'b1;
                         end
 
                         default: begin

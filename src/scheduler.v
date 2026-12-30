@@ -14,6 +14,8 @@ module scheduler (
 
     input  wire [31:0] task_deadline,
     input  wire [7:0]  task_id,
+    input wire [31:0] task_start_time,
+
     input  wire [7:0]  task_start_addr,
     input  wire [8:0]  task_program_length,
 
@@ -26,6 +28,8 @@ module scheduler (
 
     output wire [31:0] head_deadline,
     output wire [7:0]  head_task_id,
+    output wire [31:0] head_start_time,
+
     output wire [7:0]  head_start_addr,
     output wire [8:0]  head_program_length,
 
@@ -46,6 +50,7 @@ module scheduler (
     // ========================================================
 
     reg [31:0] deadline_mem [0:DEPTH-1];
+    reg [31:0] start_time_mem [0:DEPTH-1];
     reg [7:0]  task_id_mem [0:DEPTH-1];
     reg [7:0]  start_addr_mem [0:DEPTH-1];
     reg [8:0]  program_length_mem [0:DEPTH-1];
@@ -63,6 +68,7 @@ module scheduler (
     assign head_valid = !empty;
 
     assign head_deadline       = deadline_mem[0];
+    assign head_start_time = start_time_mem[0];
     assign head_task_id        = task_id_mem[0];
     assign head_start_addr     = start_addr_mem[0];
     assign head_program_length = program_length_mem[0];
@@ -176,6 +182,7 @@ module scheduler (
             for (r = 0; r < DEPTH; r = r + 1) begin
 
                 deadline_mem[r]       <= 32'd0;
+                start_time_mem[r] <= 32'd0;
                 task_id_mem[r]        <= 8'd0;
                 start_addr_mem[r]     <= 8'd0;
                 program_length_mem[r] <= 9'd0;
@@ -203,6 +210,7 @@ module scheduler (
                         if (r < insert_pos) begin
 
                             deadline_mem[r] <= deadline_mem[r+1];
+                            start_time_mem[r] <= start_time_mem[r+1];
                             task_id_mem[r] <= task_id_mem[r+1];
                             start_addr_mem[r] <= start_addr_mem[r+1];
                             program_length_mem[r] <= program_length_mem[r+1];
@@ -211,6 +219,7 @@ module scheduler (
                         else if (r == insert_pos) begin
 
                             deadline_mem[r] <= task_deadline;
+                            start_time_mem[r] <= task_start_time;
                             task_id_mem[r] <= task_id;
                             start_addr_mem[r] <= task_start_addr;
                             program_length_mem[r] <= task_program_length;
@@ -222,6 +231,7 @@ module scheduler (
                             // retain their original positions.
 
                             deadline_mem[r] <= deadline_mem[r];
+                            start_time_mem[r] <= start_time_mem[r];
                             task_id_mem[r] <= task_id_mem[r];
                             start_addr_mem[r] <= start_addr_mem[r];
                             program_length_mem[r] <= program_length_mem[r];
@@ -230,6 +240,7 @@ module scheduler (
                         else begin
 
                             deadline_mem[r] <= 32'd0;
+                            start_time_mem[r] <= 32'd0;
                             task_id_mem[r] <= 8'd0;
                             start_addr_mem[r] <= 8'd0;
                             program_length_mem[r] <= 9'd0;
@@ -254,6 +265,7 @@ module scheduler (
                         if (r < insert_pos) begin
 
                             deadline_mem[r] <= deadline_mem[r];
+                            start_time_mem[r] <= start_time_mem[r];
                             task_id_mem[r] <= task_id_mem[r];
                             start_addr_mem[r] <= start_addr_mem[r];
                             program_length_mem[r] <= program_length_mem[r];
@@ -262,6 +274,7 @@ module scheduler (
                         else if (r == insert_pos) begin
 
                             deadline_mem[r] <= task_deadline;
+                            start_time_mem[r] <= task_start_time;
                             task_id_mem[r] <= task_id;
                             start_addr_mem[r] <= task_start_addr;
                             program_length_mem[r] <= task_program_length;
@@ -270,6 +283,7 @@ module scheduler (
                         else if (r <= count) begin
 
                             deadline_mem[r] <= deadline_mem[r-1];
+                            start_time_mem[r] <= start_time_mem[r-1];
                             task_id_mem[r] <= task_id_mem[r-1];
                             start_addr_mem[r] <= start_addr_mem[r-1];
                             program_length_mem[r] <= program_length_mem[r-1];
@@ -278,6 +292,7 @@ module scheduler (
                         else begin
 
                             deadline_mem[r] <= 32'd0;
+                            start_time_mem[r] <= 32'd0;
                             task_id_mem[r] <= 8'd0;
                             start_addr_mem[r] <= 8'd0;
                             program_length_mem[r] <= 9'd0;
@@ -301,6 +316,7 @@ module scheduler (
                         if (r < count - 1'b1) begin
 
                             deadline_mem[r] <= deadline_mem[r+1];
+                            start_time_mem[r] <= start_time_mem[r+1];
                             task_id_mem[r] <= task_id_mem[r+1];
                             start_addr_mem[r] <= start_addr_mem[r+1];
                             program_length_mem[r] <= program_length_mem[r+1];

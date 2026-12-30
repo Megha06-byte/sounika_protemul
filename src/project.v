@@ -35,11 +35,13 @@ module tt_um_protocol_emulator #(
     parameter [7:0] GPIO_OPEN_DRAIN_MASK = 8'h00,
 
     // Waveform DATA/COMMIT FIFO capacity.
-    parameter integer WAVE_FIFO_DEPTH = 16,
+    parameter integer WAVE_FIFO_DEPTH = 512,
 
     // Ordered task-commit queue capacity.
-    // Default matches waveform FIFO capacity.
-    parameter integer WAVE_COMMIT_DEPTH = WAVE_FIFO_DEPTH
+    parameter integer WAVE_COMMIT_DEPTH = 8,
+
+    // Each player must hold one complete maximum-size task.
+    parameter integer PLAYER_FIFO_DEPTH = 512
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
@@ -99,7 +101,7 @@ module tt_um_protocol_emulator #(
 
     wire waveform_busy;
     wire waveform_done;
-    wire [4:0] waveform_level;
+    wire [9:0] waveform_level;
     wire [7:0] waveform_active_task_id;
 
     // Task scheduler status
@@ -116,7 +118,8 @@ module tt_um_protocol_emulator #(
     processor #(
         .GPIO_OPEN_DRAIN_MASK (GPIO_OPEN_DRAIN_MASK),
         .WAVE_FIFO_DEPTH      (WAVE_FIFO_DEPTH),
-        .WAVE_COMMIT_DEPTH    (WAVE_COMMIT_DEPTH)
+        .WAVE_COMMIT_DEPTH    (WAVE_COMMIT_DEPTH),
+        .PLAYER_FIFO_DEPTH    (PLAYER_FIFO_DEPTH)
     ) u_processor (
         .clk                     (clk),
         .reset                   (~rst_n),
