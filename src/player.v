@@ -177,7 +177,7 @@ module player #(
     // Register-based FIFO storage by default
     // -------------------------------------------------------------------------
 
-`ifdef ENABLE_IHP_SRAM
+`ifdef USE_IHP_SRAM
 
     initial begin
         if (FIFO_DEPTH < 1 || FIFO_DEPTH > 256)

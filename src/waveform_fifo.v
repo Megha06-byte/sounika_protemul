@@ -62,7 +62,7 @@ module waveform_fifo #(
     endfunction
 
     
-    `ifdef ENABLE_IHP_SRAM
+    `ifdef USE_IHP_SRAM
 
     // Optional IHP SRAM implementation (disabled unless ENABLE_IHP_SRAM is defined).
     // Implemented using three 256x16 SRAM macros.
