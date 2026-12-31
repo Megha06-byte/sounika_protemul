@@ -16,7 +16,7 @@
 
 module waveform_fifo #(
     parameter integer DATA_WIDTH = 41,
-    parameter integer DEPTH = 256,
+    parameter integer DEPTH = 32,
     parameter integer PTR_WIDTH =
         (DEPTH <= 2) ? 1 : $clog2(DEPTH),
     parameter integer COUNT_WIDTH = $clog2(DEPTH+1)
@@ -62,9 +62,9 @@ module waveform_fifo #(
     endfunction
 
     
-    `ifdef USE_IHP_SRAM
+    `ifdef ENABLE_IHP_SRAM
 
-    // SRAM implementation: 256 entries x 41 bits.
+    // Optional IHP SRAM implementation (disabled unless ENABLE_IHP_SRAM is defined).
     // Implemented using three 256x16 SRAM macros.
 
     initial begin
@@ -224,7 +224,7 @@ module waveform_fifo #(
 
 `else
 
-    // Original behavioral FIFO implementation
+    // Default register-based behavioral FIFO implementation (DEPTH defaults to 32).
 
 
     reg [DATA_WIDTH-1:0] mem [0:DEPTH-1];

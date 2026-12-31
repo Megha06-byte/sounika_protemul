@@ -8,16 +8,14 @@
 // Responsibilities:
 //   1. Accept one task allocation from pin_dispatcher.
 //   2. Latch task_id, absolute start_time and GPIO ownership mask.
-//   3. Buffer the complete task, including COMMIT, in private SRAM.
+//   3. Buffer the complete task, including COMMIT, in a private register-based FIFO.
 //   4. Wait until current_timestamp reaches start_time.
 //   5. Replay DATA entries with cycle-accurate relative durations.
 //   6. Consume COMMIT after all DATA durations have elapsed.
 //   7. Release GPIO ownership and pulse task_done.
 //
-// SRAM implementation:
-//   Three 256x16 single-port SRAM macros store each 41-bit entry.
-//   SRAM reads are synchronous with one-cycle latency.
-//   Writes happen during task preparation; reads happen during playback.
+// Optional IHP SRAM implementation is retained behind ENABLE_IHP_SRAM.
+// The default implementation uses a 32-entry register-based FIFO.
 //
 // Entry format:
 //   [40]    entry_type
@@ -31,7 +29,7 @@ module player #(
     parameter integer NUM_PINS       = 8,
     parameter integer TASK_ID_WIDTH  = 8,
     parameter integer DATA_WIDTH     = 41,
-    parameter integer FIFO_DEPTH     = 256,
+    parameter integer FIFO_DEPTH     = 32,
     parameter integer PTR_WIDTH      = (FIFO_DEPTH <= 2) ? 1 : $clog2(FIFO_DEPTH),
     parameter integer COUNT_WIDTH    = $clog2(FIFO_DEPTH + 1)
 ) (
@@ -85,7 +83,7 @@ module player #(
     reg [PTR_WIDTH-1:0] rd_ptr;
     reg [COUNT_WIDTH-1:0] count;
 
-    // SRAM read output and validity.
+    // FIFO head output and validity.
     wire [DATA_WIDTH-1:0] fifo_head;
     reg head_valid;
 
@@ -176,10 +174,10 @@ module player #(
     endfunction
 
     // -------------------------------------------------------------------------
-    // SRAM / behavioral storage
+    // Register-based FIFO storage by default
     // -------------------------------------------------------------------------
 
-`ifdef USE_IHP_SRAM
+`ifdef ENABLE_IHP_SRAM
 
     initial begin
         if (FIFO_DEPTH < 1 || FIFO_DEPTH > 256)
@@ -277,7 +275,7 @@ module player #(
 
 `else
 
-    // Synchronous behavioral model with the same one-cycle read latency.
+    // Synchronous register-based FIFO with one-cycle read latency.
     reg [DATA_WIDTH-1:0] fifo_mem [0:FIFO_DEPTH-1];
     reg [DATA_WIDTH-1:0] sim_mem_q;
 
@@ -373,7 +371,7 @@ module player #(
             end
 
             // -------------------------------------------------------------
-            // SRAM read issue / output validity.
+            // FIFO read issue / output validity.
             // -------------------------------------------------------------
 
             if (issue_read) begin
