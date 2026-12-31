@@ -16,9 +16,9 @@ module tb;
 
     tt_um_protocol_emulator #(
         .GPIO_OPEN_DRAIN_MASK (8'h00),
-        .WAVE_FIFO_DEPTH      (512),
+        .WAVE_FIFO_DEPTH      (256),
         .WAVE_COMMIT_DEPTH    (8),
-        .PLAYER_FIFO_DEPTH    (512)
+        .PLAYER_FIFO_DEPTH    (256)
     ) user_project (
         .ui_in   (ui_in),
         .uo_out  (uo_out),

@@ -8,7 +8,7 @@ module waveform_subsystem #(
     parameter integer NUM_PINS = 8,
     parameter integer TASK_ID_WIDTH = 8,
     parameter integer DATA_WIDTH = 41,
-    parameter integer PLAYER_FIFO_DEPTH = 512,
+    parameter integer PLAYER_FIFO_DEPTH = 256,
     parameter integer PLAYER_FIFO_PTR_WIDTH =
         (PLAYER_FIFO_DEPTH <= 2) ? 1 : $clog2(PLAYER_FIFO_DEPTH),
     parameter integer PLAYER_FIFO_COUNT_WIDTH = $clog2(PLAYER_FIFO_DEPTH + 1)

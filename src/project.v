@@ -35,13 +35,13 @@ module tt_um_protocol_emulator #(
     parameter [7:0] GPIO_OPEN_DRAIN_MASK = 8'h00,
 
     // Waveform DATA/COMMIT FIFO capacity.
-    parameter integer WAVE_FIFO_DEPTH = 512,
+    parameter integer WAVE_FIFO_DEPTH = 256,
 
     // Ordered task-commit queue capacity.
     parameter integer WAVE_COMMIT_DEPTH = 8,
 
     // Each player must hold one complete maximum-size task.
-    parameter integer PLAYER_FIFO_DEPTH = 512
+    parameter integer PLAYER_FIFO_DEPTH = 256
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,

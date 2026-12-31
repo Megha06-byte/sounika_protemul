@@ -15,9 +15,9 @@
 // ============================================================================
 module processor #(
     parameter [7:0] GPIO_OPEN_DRAIN_MASK = 8'h00,
-    parameter integer WAVE_FIFO_DEPTH = 512,
+    parameter integer WAVE_FIFO_DEPTH = 256,
     parameter integer WAVE_COMMIT_DEPTH = 8,
-    parameter integer PLAYER_FIFO_DEPTH = 512
+    parameter integer PLAYER_FIFO_DEPTH = 256
 ) (
     input  wire       clk,
     input  wire       reset,

@@ -18,7 +18,23 @@ PROJECT_SOURCES = project.v \
     sampling_engine.v scheduler.v spi_programmer.v \
     timing_engine.v waveform_fifo.v waveform_subsystem.v \
     waveform_write.v commit_fifo.v \
-    writeback_stage.v
+    writeback_stage.v \
+    sram_bb.v
+
+# IHP SRAM behavioural models
+SRAM_MODEL_DIR = $(PWD)/sram_model
+
+SRAM_MODEL = $(SRAM_MODEL_DIR)/RM_IHPSG13_1P_256x16_c2_bm_bist.v \
+             $(SRAM_MODEL_DIR)/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+
+VERILOG_SOURCES += $(SRAM_MODEL)
+
+# Use the physical SRAM module interface in RTL and gate-level simulation.
+# SIM prevents the blackbox declaration from being compiled.
+COMPILE_ARGS += -DUSE_IHP_SRAM
+COMPILE_ARGS += -DSIM
+COMPILE_ARGS += -DFUNCTIONAL
+
 ifneq ($(GATES),yes)
 
 # RTL simulation:
