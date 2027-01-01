@@ -72,11 +72,6 @@
           "location": [1378.36, 3.78],
           "orientation": "FS"
         },
-
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[0].u_player.u_player_sram2": {
-          "location": [3.36, 220.00],
-          "orientation": "FS"
-        },
         "u_processor.u_waveform_subsystem.GEN_PLAYERS[1].u_player.u_player_sram0": {
           "location": [278.36, 220.00],
           "orientation": "FS"
@@ -84,36 +79,8 @@
         "u_processor.u_waveform_subsystem.GEN_PLAYERS[1].u_player.u_player_sram1": {
           "location": [553.36, 220.00],
           "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[1].u_player.u_player_sram2": {
-          "location": [828.36, 220.00],
-          "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[2].u_player.u_player_sram0": {
-          "location": [1103.36, 220.00],
-          "orientation": "FS"
-        },
-
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[2].u_player.u_player_sram1": {
-          "location": [1378.36, 220.00],
-          "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[2].u_player.u_player_sram2": {
-          "location": [3.36, 436.00],
-          "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[3].u_player.u_player_sram0": {
-          "location": [278.36, 436.00],
-          "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[3].u_player.u_player_sram1": {
-          "location": [553.36, 436.00],
-          "orientation": "FS"
-        },
-        "u_processor.u_waveform_subsystem.GEN_PLAYERS[3].u_player.u_player_sram2": {
-          "location": [828.36, 436.00],
-          "orientation": "FS"
         }
+        
       },
 
       "gds": [
@@ -155,10 +122,7 @@
   "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram0 VPWR VGND VDDARRAY! VSS!",
 
   "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram1 VPWR VGND VDD! VSS!",
-  "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram1 VPWR VGND VDDARRAY! VSS!",
-
-  "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram2 VPWR VGND VDD! VSS!",
-  "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram2 VPWR VGND VDDARRAY! VSS!"
+  "u_processor.u_waveform_subsystem.GEN_PLAYERS.*.u_player.u_player_sram1 VPWR VGND VDDARRAY! VSS!"
 ],
 
   "//": "PDN: Skip connecting the SRAM by pdngen; it is powered by ExtendPowerStripes instead.",

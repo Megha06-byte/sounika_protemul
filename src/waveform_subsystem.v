@@ -4,7 +4,7 @@
 // instantiate pin_controller: execution.v owns the single physical GPIO
 // controller. Player writes are combined here and returned to execution.v.
 module waveform_subsystem #(
-    parameter integer NUM_PLAYERS = 4,
+    parameter integer NUM_PLAYERS = 2,
     parameter integer NUM_PINS = 8,
     parameter integer TASK_ID_WIDTH = 8,
     parameter integer DATA_WIDTH = 41,

@@ -701,19 +701,21 @@ module processor #(
         .commit_empty(commit_empty)
     );
 
-    wire [3:0] player_task_start_valid;
+    localparam integer NUM_PLAYERS = 2;
+
+    wire [NUM_PLAYERS-1:0] player_task_start_valid;
     wire [7:0] player_task_id;
     wire [31:0] player_task_start_time;
     wire [7:0] player_task_pin_mask;
-    wire [3:0] player_fifo_wr_valid;
-    wire [3:0] player_fifo_wr_ready;
+    wire [NUM_PLAYERS-1:0] player_fifo_wr_valid;
+    wire [NUM_PLAYERS-1:0] player_fifo_wr_ready;
     wire [40:0] player_fifo_wr_data;
-    wire [3:0] player_available;
-    wire [3:0] player_busy;
-    wire [3:0] player_done;
-    wire [3:0] player_protocol_error;
-    wire [31:0] player_gpio_active;
-    wire [4*PLAYER_COUNT_WIDTH-1:0] player_fifo_level;
+    wire [NUM_PLAYERS-1:0] player_available;
+    wire [NUM_PLAYERS-1:0] player_busy;
+    wire [NUM_PLAYERS-1:0] player_done;
+    wire [NUM_PLAYERS-1:0] player_protocol_error;
+    wire [NUM_PLAYERS*8-1:0] player_gpio_active;
+    wire [NUM_PLAYERS*PLAYER_COUNT_WIDTH-1:0] player_fifo_level;
     wire [7:0] request_pin_mask;
     wire request_available;
     wire [7:0] gpio_free_mask;
@@ -722,7 +724,7 @@ module processor #(
     wire [7:0] dispatcher_active_task_id;
 
     pin_dispatcher #(
-        .NUM_PLAYERS(4), .NUM_PINS(8), .TASK_ID_WIDTH(8), .DATA_WIDTH(41)
+        .NUM_PLAYERS(NUM_PLAYERS), .NUM_PINS(8), .TASK_ID_WIDTH(8), .DATA_WIDTH(41)
     ) u_pin_dispatcher (
         .clk(clk), .rst(system_reset),
         .commit_empty(commit_empty),
@@ -754,7 +756,7 @@ module processor #(
     wire player_subsystem_error;
 
     waveform_subsystem #(
-        .NUM_PLAYERS(4),
+        .NUM_PLAYERS(NUM_PLAYERS),
         .NUM_PINS(8),
         .TASK_ID_WIDTH(8),
         .DATA_WIDTH(41),

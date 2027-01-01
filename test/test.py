@@ -682,8 +682,24 @@ class SpiHost:
 
 
 @cocotb.test()
-async def spi_three_tasks_with_overlapping_playback(dut):
-    dut._log.info("Starting four-task scheduler/player integration test")
+async def spi_three_tasks_with_two_player_overlap(dut):
+    """
+    Two-player integration test.
+
+    Three tasks are submitted. Task A occupies the CPU with DELAY after its
+    waveform is committed, allowing B and C to queue. EDF should prepare C
+    before B because C has the earlier deadline.
+
+    The test checks that:
+      * all three task GPIOs are driven HIGH at some point;
+      * at least two task GPIOs are HIGH simultaneously (two-player overlap);
+      * descriptor errors do not occur; and
+      * the waveform subsystem eventually drains.
+
+    It intentionally does not require all three GPIOs to be HIGH together:
+    that would require three simultaneously active players.
+    """
+    dut._log.info("Starting three-task / two-player integration test")
 
     dut.ui_in.value = 0b00000010
     dut.uio_in.value = 0
@@ -698,12 +714,12 @@ async def spi_three_tasks_with_overlapping_playback(dut):
 
     # Task A: GPIO0 HIGH for 40 * 255 cycles. After COMMIT, the CPU executes
     # twenty DELAY R5 instructions (20 * 255 cycles) before HALT. This keeps
-    # the CPU occupied long enough to enqueue B and C while A is playing.
+    # the CPU occupied while B and C are enqueued.
     task_a = [
         enc_ldi(1, 0x01),       # R1 = GPIO0 mask
         enc_ldi(2, 0xFF),       # R2 = 255-cycle DATA duration
         enc_ldi(3, 0x01),       # R3 = GPIO0 HIGH
-        enc_ldi(4, 0x0F),       # R4 = enable GPIO0..GPIO3
+        enc_ldi(4, 0x07),       # R4 = enable GPIO0..GPIO2
         enc_ldi(5, 0xFF),       # R5 = delay 255
         enc_set_oe(4),
     ]
@@ -712,7 +728,7 @@ async def spi_three_tasks_with_overlapping_playback(dut):
     task_a += [enc_delay(5) for _ in range(20)]
     task_a += [enc_halt()]
 
-    # Task B: GPIO1 HIGH. Submitted before C, with a later deadline.
+    # Task B: GPIO1 HIGH. It is submitted before C, but has a later deadline.
     task_b = [
         enc_ldi(1, 0x02),
         enc_ldi(2, 0xFF),
@@ -721,7 +737,7 @@ async def spi_three_tasks_with_overlapping_playback(dut):
     task_b += [enc_wave_write(1, 3, 2) for _ in range(12)]
     task_b += [enc_wave_commit(), enc_halt()]
 
-    # Task C: GPIO2 HIGH. Submitted after B, but with an earlier deadline.
+    # Task C: GPIO2 HIGH. It is submitted after B, but has an earlier deadline.
     task_c = [
         enc_ldi(1, 0x04),
         enc_ldi(2, 0xFF),
@@ -730,42 +746,28 @@ async def spi_three_tasks_with_overlapping_playback(dut):
     task_c += [enc_wave_write(1, 3, 2) for _ in range(12)]
     task_c += [enc_wave_commit(), enc_halt()]
 
-    # Task D: GPIO3 HIGH. It is submitted last but has the second-earliest
-    # deadline, allowing the EDF queue to distinguish arrival order from
-    # deadline order.
-    task_d = [
-        enc_ldi(1, 0x08),
-        enc_ldi(2, 0xFF),
-        enc_ldi(3, 0x08),
-    ]
-    task_d += [enc_wave_write(1, 3, 2) for _ in range(12)]
-    task_d += [enc_wave_commit(), enc_halt()]
-
     # Non-overlapping instruction-memory regions.
     ADDR_A = 0
     ADDR_B = 80
     ADDR_C = 112
-    ADDR_D = 144
 
     assert ADDR_A + len(task_a) <= ADDR_B
     assert ADDR_B + len(task_b) <= ADDR_C
-    assert ADDR_C + len(task_c) <= ADDR_D
-    assert ADDR_D + len(task_d) <= 256
+    assert ADDR_C + len(task_c) <= 256
 
     dut._log.info(
-        "Program sizes: A=%d instructions, B=%d, C=%d, D=%d",
-        len(task_a), len(task_b), len(task_c), len(task_d)
+        "Program sizes: A=%d instructions, B=%d, C=%d",
+        len(task_a), len(task_b), len(task_c)
     )
 
     await spi.transaction(CMD_CLEAR)
     await spi.program(ADDR_A, task_a)
     await spi.program(ADDR_B, task_b)
     await spi.program(ADDR_C, task_c)
-    await spi.program(ADDR_D, task_d)
     await spi.transaction(CMD_FINISH)
 
-    # A is submitted first and starts the CPU. Its long DELAY section keeps
-    # the CPU busy while B and C enter the scheduler queue.
+    # A is submitted first and starts the CPU. Its DELAY section keeps the
+    # CPU busy while B and C enter the scheduler queue.
     await spi.submit(
         task_id=0xA1,
         start_addr=ADDR_A,
@@ -779,7 +781,7 @@ async def spi_three_tasks_with_overlapping_playback(dut):
         task_id=0xB2,
         start_addr=ADDR_B,
         length=len(task_b),
-        deadline_budget=0x00010000,
+        deadline_budget=0x00002000,
     )
 
     # C arrives second but has an earlier deadline. Once A finishes, EDF
@@ -790,75 +792,66 @@ async def spi_three_tasks_with_overlapping_playback(dut):
         length=len(task_c),
         deadline_budget=0x00001000,
     )
-    # D is submitted fourth, with a deadline earlier than B but later than C.
-    await spi.submit(
-        task_id=0xD4,
-        start_addr=ADDR_D,
-        length=len(task_d),
-        deadline_budget=0x00002000,
-    )
     dut._log.info(
-        "Queued B, C and D. Arrival order B->C->D; deadline order C->D->B."
+        "Queued B and C. Arrival order B->C; deadline order C->B."
     )
 
     seen_busy = False
-    seen_halt = False
     seen_wave_busy = False
     seen_gpio0 = False
     seen_gpio1 = False
     seen_gpio2 = False
-    seen_gpio3 = False
-    seen_all_four_high = False
+    seen_two_high = False
     descriptor_error_seen = False
+    peak_high_count = 0
 
-    # A lasts 40*255=10200 cycles; B and C each last 12*255=3060 cycles.
-    # Allow enough time for all three complete tasks to be prepared/played.
+    # A waveform lasts 40*255=10200 cycles. B and C each last 12*255=3060.
+    # Leave sufficient time for the CPU and both players to drain all work.
     for cycle in range(30000):
         await RisingEdge(dut.clk)
         await Timer(1, unit="ns")
 
         busy = bit_value(dut.uo_out, 1)
-        halted = bit_value(dut.uo_out, 2)
         wave_busy = bit_value(dut.uo_out, 7)
         desc_err = bit_value(dut.uo_out, 3)
 
         if busy == 1:
             seen_busy = True
-        if halted == 1:
-            seen_halt = True
         if wave_busy == 1:
             seen_wave_busy = True
         if desc_err == 1:
             descriptor_error_seen = True
 
-        oe = [bit_value(dut.uio_oe, i) for i in range(4)]
-        out = [bit_value(dut.uio_out, i) for i in range(4)]
+        oe = [bit_value(dut.uio_oe, i) for i in range(3)]
+        out = [bit_value(dut.uio_out, i) for i in range(3)]
 
-        if oe[0] == 1 and out[0] == 1:
+        active_high = [
+            i for i in range(3)
+            if oe[i] == 1 and out[i] == 1
+        ]
+        peak_high_count = max(peak_high_count, len(active_high))
+
+        if 0 in active_high:
             seen_gpio0 = True
-        if oe[1] == 1 and out[1] == 1:
+        if 1 in active_high:
             seen_gpio1 = True
-        if oe[2] == 1 and out[2] == 1:
+        if 2 in active_high:
             seen_gpio2 = True
-        if oe[3] == 1 and out[3] == 1:
-            seen_gpio3 = True
-        if all(oe[i] == 1 and out[i] == 1 for i in range(4)):
-            seen_all_four_high = True
+        if len(active_high) >= 2:
+            seen_two_high = True
 
-        # Once all four task pins have been driven and waveform activity
-        # has returned idle, the four-task run is complete.
-        if seen_gpio0 and seen_gpio1 and seen_gpio2 and seen_gpio3 and wave_busy == 0:
+        if seen_gpio0 and seen_gpio1 and seen_gpio2 and wave_busy == 0:
             break
 
     dut._log.info(
-        "Results: busy=%s halt=%s waveform_busy_seen=%s "
-        "GPIO0=%s GPIO1=%s GPIO2=%s GPIO3=%s all_four_high=%s",
-        seen_busy, seen_halt, seen_wave_busy,
-        seen_gpio0, seen_gpio1, seen_gpio2, seen_gpio3, seen_all_four_high
+        "Results: busy=%s waveform_busy_seen=%s GPIO0=%s GPIO1=%s "
+        "GPIO2=%s two_high_overlap=%s peak_simultaneous_high=%d",
+        seen_busy, seen_wave_busy, seen_gpio0, seen_gpio1, seen_gpio2,
+        seen_two_high, peak_high_count
     )
 
     assert not descriptor_error_seen, (
-        "descriptor_error asserted during multi-task submission/execution; "
+        "descriptor_error asserted during task submission/execution; "
         f"uo_out={bus_text(dut.uo_out)}"
     )
     assert seen_busy, "No processor_busy pulse was observed"
@@ -866,15 +859,13 @@ async def spi_three_tasks_with_overlapping_playback(dut):
     assert seen_gpio0, "Task A never drove GPIO0 HIGH"
     assert seen_gpio1, "Task B never drove GPIO1 HIGH"
     assert seen_gpio2, "Task C never drove GPIO2 HIGH"
-    assert seen_gpio3, "Task D never drove GPIO3 HIGH"
-    assert seen_all_four_high, (
-        "The four task outputs were not simultaneously observed HIGH. "
-        "Check whether independent players overlap as intended. "
+    assert seen_two_high, (
+        "No two task GPIO outputs were observed HIGH simultaneously. "
+        "Check two-player allocation/playback overlap. "
         f"uio_out={bus_text(dut.uio_out)}, uio_oe={bus_text(dut.uio_oe)}"
     )
 
-    # All tasks should eventually drain from the shared dispatcher/player
-    # path. GPIO output-enable remains configured and is not expected to fall.
+    # All tasks should eventually drain from the shared dispatcher/player path.
     idle = False
     for _ in range(30000):
         await RisingEdge(dut.clk)
@@ -890,6 +881,6 @@ async def spi_three_tasks_with_overlapping_playback(dut):
     )
 
     dut._log.info(
-        "PASS: four tasks submitted; A overlapped with later task preparation; "
-        "all four GPIO outputs were driven; waveform subsystem drained"
+        "PASS: three tasks submitted; at least two GPIO outputs overlapped; "
+        "all task GPIOs were driven; waveform subsystem drained"
     )
